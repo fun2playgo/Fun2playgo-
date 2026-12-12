@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Camera,
   Gamepad2,
+  Globe,
   Home,
   Keyboard,
   Mouse,
@@ -20,6 +21,7 @@ import {
   FlightTelemetry,
   SimSettings,
 } from '../sim/types';
+import { GoogleMaps3DPanel } from './GoogleMaps3DPanel';
 
 interface FlightHUDProps {
   flightRunId: number;
@@ -28,6 +30,7 @@ interface FlightHUDProps {
   paused: boolean;
   modalOpen: boolean;
   settings: SimSettings;
+  googleMosaicActive: boolean;
   onControlsChange: (next: FlightControlsInput) => void;
   onCameraChange: (mode: CameraMode) => void;
   onTogglePause: () => void;
@@ -69,6 +72,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
   paused,
   modalOpen,
   settings,
+  googleMosaicActive,
   onControlsChange,
   onCameraChange,
   onTogglePause,
@@ -83,6 +87,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
     detectTouchPrimary()
   );
   const [mouseYoke, setMouseYoke] = useState(false);
+  const [showMap3D, setShowMap3D] = useState(false);
 
   const [throttle, setThrottle] = useState(() =>
     settings.spawnPreset === 'approach28' ? 0.52 : 0
@@ -327,6 +332,8 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
           setMouseYokeAxis({ x: 0, y: 0 });
           setMouseYoke((prev) => !prev);
         }
+      } else if (e.code === 'KeyN') {
+        setShowMap3D((prev) => !prev);
       } else if (e.code === 'KeyM') {
         onToggleSound();
       }
@@ -621,6 +628,20 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
 
           <button
             type="button"
+            onClick={() => setShowMap3D((v) => !v)}
+            className={`flex h-9 items-center gap-1 border px-2 text-[11px] font-semibold transition-colors ${
+              showMap3D
+                ? 'border-sky-400 bg-sky-500/20 text-sky-200'
+                : 'border-slate-700/80 bg-[#090e1a]/90 text-slate-300 hover:bg-slate-800'
+            }`}
+            title="Toggle Live Google Maps 3D World View (N)"
+          >
+            <Globe className="h-3.5 w-3.5 text-sky-400" />
+            <span className="hidden xl:inline">3D Map</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => {
               if (canUseMouseYoke) {
                 mouseYokeRef.current = { x: 0, y: 0 };
@@ -704,8 +725,25 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
         </div>
       </div>
 
-      {/* Center Warnings & Touchdown Feedback */}
-      <div className="flex flex-col items-center gap-1.5">
+      {/* Live Synced Google Maps 3D World View & Center Warnings */}
+      <div className="relative flex flex-col items-center gap-1.5">
+        {showMap3D && !telemetry.crashed && (
+          <div className="self-start">
+            <GoogleMaps3DPanel
+              open={showMap3D}
+              worldX={telemetry.x}
+              worldZ={telemetry.z}
+              altitudeFt={telemetry.altitudeFt}
+              headingDeg={telemetry.headingDeg}
+              onClose={() => setShowMap3D(false)}
+            />
+          </div>
+        )}
+        {googleMosaicActive && (
+          <div className="pointer-events-none self-end bg-[#090e1a]/75 px-1.5 py-0.5 text-[9px] text-slate-300">
+            Satellite imagery © Google
+          </div>
+        )}
         {!telemetry.crashed && (telemetry.stallWarning || telemetry.overspeedWarning) && (
           <div className="border border-red-500 bg-red-950/90 px-3 py-1 font-mono-tabular text-[11px] font-bold tracking-wider text-red-200">
             {telemetry.stallWarning

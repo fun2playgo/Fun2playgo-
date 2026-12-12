@@ -14,6 +14,8 @@ export type SimScreen = 'home' | 'flight';
 
 export type GraphicsQuality = 'low' | 'medium' | 'high' | 'adaptive';
 
+export type TimeOfDay = 'morning' | 'midday' | 'golden' | 'dusk';
+
 export type FlightPhaseState =
   | 'PARKED'
   | 'TAXIING'
@@ -54,6 +56,8 @@ export interface SimSettings {
   showHudPfd: boolean;
   spawnPreset: SpawnPreset;
   graphicsQuality: GraphicsQuality;
+  timeOfDay: TimeOfDay;
+  useGoogleSatellite: boolean;
 }
 
 export interface FlightControlsInput {

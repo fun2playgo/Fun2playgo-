@@ -37,6 +37,7 @@ const KEY_GROUPS: KeyBindingGroup[] = [
     title: 'Camera, Mouse & Session',
     items: [
       { keys: 'Y', action: 'Toggle Mouse Yoke Steering (Wheel = Throttle)' },
+      { keys: 'N', action: 'Toggle Live Google Maps 3D World View' },
       { keys: 'C  or  1 – 6', action: 'Cycle or Select Camera (Cockpit / Chase / Ext / Wing / Ldg / Free)' },
       { keys: 'Mouse Drag / Scroll', action: 'Orbit & Zoom Aircraft (External, Free & Home views)' },
       { keys: 'H', action: 'Toggle On-Screen Touch Joystick & Sliders' },

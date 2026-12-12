@@ -1,6 +1,6 @@
 import React from 'react';
 import { X } from 'lucide-react';
-import { GraphicsQuality, SimSettings } from '../sim/types';
+import { GraphicsQuality, SimSettings, TimeOfDay } from '../sim/types';
 
 interface SettingsModalProps {
   open: boolean;
@@ -14,6 +14,13 @@ const QUALITY_OPTIONS: { id: GraphicsQuality; label: string; desc: string }[] = 
   { id: 'medium', label: 'Medium', desc: 'Balanced' },
   { id: 'high', label: 'High', desc: 'Full shadows & detail' },
   { id: 'adaptive', label: 'Adaptive', desc: 'Auto-scales to FPS' },
+];
+
+const TIME_OPTIONS: { id: TimeOfDay; label: string; desc: string }[] = [
+  { id: 'morning', label: 'Morning', desc: 'Crisp haze' },
+  { id: 'midday', label: 'Midday', desc: 'Clear sun' },
+  { id: 'golden', label: 'Golden Hr', desc: 'Warm sunset' },
+  { id: 'dusk', label: 'Dusk', desc: 'City lights' },
 ];
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -64,6 +71,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 >
                   <div className="text-xs font-semibold">{q.label}</div>
                   <div className="text-[10px] text-slate-400">{q.desc}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Time of Day Atmospheric Lighting */}
+          <div>
+            <div className="mb-2 flex items-center justify-between">
+              <span className="font-medium text-slate-200">Sky &amp; Atmospheric Lighting</span>
+              <span className="font-mono-tabular text-xs text-sky-300 uppercase">
+                {settings.timeOfDay}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {TIME_OPTIONS.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => onChange({ ...settings, timeOfDay: t.id })}
+                  className={`min-h-[46px] border px-2.5 py-1.5 text-left transition-colors ${
+                    settings.timeOfDay === t.id
+                      ? 'border-sky-400 bg-sky-500/15 text-white'
+                      : 'border-slate-700 bg-slate-900/70 text-slate-300 hover:border-slate-500'
+                  }`}
+                >
+                  <div className="text-xs font-semibold">{t.label}</div>
+                  <div className="text-[10px] text-slate-400">{t.desc}</div>
                 </button>
               ))}
             </div>
@@ -177,13 +211,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           {/* Toggles */}
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
             <button
               type="button"
               onClick={() => onChange({ ...settings, invertPitch: !settings.invertPitch })}
               className="flex min-h-[44px] items-center justify-between border border-slate-700 bg-slate-900/70 px-3 py-2 text-left hover:border-slate-500"
             >
-              <span>Invert Pitch Axis</span>
+              <span className="text-xs sm:text-sm">Invert Pitch</span>
               <span className="font-mono-tabular text-xs font-semibold text-amber-400">
                 {settings.invertPitch ? 'ON' : 'OFF'}
               </span>
@@ -194,9 +228,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onClick={() => onChange({ ...settings, showHudPfd: !settings.showHudPfd })}
               className="flex min-h-[44px] items-center justify-between border border-slate-700 bg-slate-900/70 px-3 py-2 text-left hover:border-slate-500"
             >
-              <span>External HUD Attitude</span>
+              <span className="text-xs sm:text-sm">HUD Attitude</span>
               <span className="font-mono-tabular text-xs font-semibold text-amber-400">
                 {settings.showHudPfd ? 'ON' : 'OFF'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                onChange({
+                  ...settings,
+                  useGoogleSatellite: !settings.useGoogleSatellite,
+                })
+              }
+              className="flex min-h-[44px] items-center justify-between border border-slate-700 bg-slate-900/70 px-3 py-2 text-left hover:border-slate-500"
+            >
+              <span className="text-xs sm:text-sm">Google Sat Ground</span>
+              <span className="font-mono-tabular text-xs font-semibold text-sky-400">
+                {settings.useGoogleSatellite ? 'ON' : 'OFF'}
               </span>
             </button>
           </div>

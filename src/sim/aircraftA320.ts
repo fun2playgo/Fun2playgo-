@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   CockpitDisplayRenderer,
   createA320FuselageTexture,
+  createFuselageBumpTexture,
   createWingTexture,
 } from './proceduralTextures';
 import { FlightControlsInput, FlightTelemetry, GraphicsQuality } from './types';
@@ -234,20 +235,23 @@ export function createAirbusA320(
   const displays = new CockpitDisplayRenderer(maxAnisotropy, isLow ? 256 : 512);
 
   const fuselageTex = createA320FuselageTexture(maxAnisotropy, !isLow);
+  const fuselageBumpTex = createFuselageBumpTexture(maxAnisotropy);
   const wingTex = createWingTexture(maxAnisotropy, !isLow);
 
   const fuselageMat = new THREE.MeshPhysicalMaterial({
     map: fuselageTex,
-    roughness: 0.32,
-    metalness: 0.16,
-    clearcoat: isLow ? 0 : 0.72,
-    clearcoatRoughness: 0.18,
+    bumpMap: fuselageBumpTex,
+    bumpScale: 0.015,
+    roughness: 0.28,
+    metalness: 0.18,
+    clearcoat: isLow ? 0 : 0.78,
+    clearcoatRoughness: 0.14,
   });
 
   const wingMat = new THREE.MeshStandardMaterial({
     map: wingTex,
-    roughness: 0.40,
-    metalness: 0.30,
+    roughness: 0.38,
+    metalness: 0.32,
   });
 
   const navyLiveryMat = new THREE.MeshPhysicalMaterial({
@@ -711,7 +715,24 @@ export function createAirbusA320(
     new THREE.MeshBasicMaterial({ color: 0xf97316 })
   );
   beaconBelly.position.set(0, -1.96, 1.5);
-  exteriorGroup.add(portLight, stbdLight, strobeL, strobeR, beaconTop, beaconBelly);
+
+  // Wing-root high-intensity LED landing light emitters
+  const ldgLightMat = new THREE.MeshBasicMaterial({ color: 0xfffbeb });
+  const ldgLightL = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), ldgLightMat);
+  ldgLightL.position.set(-2.35, -0.78, -4.1);
+  const ldgLightR = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), ldgLightMat);
+  ldgLightR.position.set(2.35, -0.78, -4.1);
+
+  exteriorGroup.add(
+    portLight,
+    stbdLight,
+    strobeL,
+    strobeR,
+    beaconTop,
+    beaconBelly,
+    ldgLightL,
+    ldgLightR
+  );
 
   // 7. Detailed Interior Pilot Cockpit
   const cockpitInterior = new THREE.Group();
@@ -927,6 +948,7 @@ export function createAirbusA320(
   const dispose = () => {
     displays.dispose();
     fuselageTex.dispose();
+    fuselageBumpTex.dispose();
     wingTex.dispose();
     root.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {

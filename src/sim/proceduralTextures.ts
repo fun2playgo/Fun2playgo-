@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FlightTelemetry } from './types';
+import { FlightTelemetry, TimeOfDay } from './types';
 
 function configureColorTexture(
   canvas: HTMLCanvasElement,
@@ -17,6 +17,32 @@ function configureColorTexture(
   }
   tex.needsUpdate = true;
   return tex;
+}
+
+function configureDataTexture(
+  canvas: HTMLCanvasElement,
+  maxAnisotropy: number,
+  repeatX = 1,
+  repeatY = 1
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  if (repeatX !== 1 || repeatY !== 1) {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeatX, repeatY);
+  }
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function seededRand(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
 }
 
 /**
@@ -45,11 +71,11 @@ export function createA320FuselageTexture(
   // Subtle metallic shading & fuselage station panel seams
   for (let y = 0; y < H; y += 32) {
     ctx.fillStyle =
-      y % 64 === 0 ? 'rgba(15, 23, 42, 0.032)' : 'rgba(255, 255, 255, 0.04)';
+      y % 64 === 0 ? 'rgba(15, 23, 42, 0.036)' : 'rgba(255, 255, 255, 0.05)';
     ctx.fillRect(0, y, W, 1.5);
   }
   for (let x = 0; x < W; x += 64) {
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.025)';
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.028)';
     ctx.fillRect(x, 0, 1.5, H);
   }
 
@@ -67,13 +93,11 @@ export function createA320FuselageTexture(
     const stripeOffset = isRightSide ? -32 : 32;
     const stripeX = cx + stripeOffset;
 
-    // Cobalt & saffron-amber cheatlines
     ctx.fillStyle = '#1d4ed8';
     ctx.fillRect(stripeX - 10, H * 0.155, 18, H * 0.74);
     ctx.fillStyle = '#f59e0b';
     ctx.fillRect(stripeX + (isRightSide ? -19 : 10), H * 0.155, 7, H * 0.74);
 
-    // Swept tail navy wrap
     ctx.fillStyle = '#0c1f3d';
     ctx.beginPath();
     if (isRightSide) {
@@ -94,7 +118,6 @@ export function createA320FuselageTexture(
   drawSideLivery(0.25, true);
   drawSideLivery(0.75, false);
 
-  // Realistic Passenger Cabin Windows, Doors & Markings
   const drawCabinSide = (centerU: number, isRightSide: boolean) => {
     const winX = (isRightSide ? 0.283 : 0.717) * W;
 
@@ -103,26 +126,22 @@ export function createA320FuselageTexture(
       if (Math.abs(y - H * 0.805) < 22) continue;
       if (y > H * 0.458 && y < H * 0.518) continue;
 
-      // Outer window bezel
       ctx.fillStyle = '#475569';
       ctx.beginPath();
       ctx.roundRect(winX - 8, y - 5.5, 16, 11, 3.5);
       ctx.fill();
 
-      // Inner dark tinted glass
       ctx.fillStyle = '#0f172a';
       ctx.beginPath();
       ctx.roundRect(winX - 6.5, y - 4.2, 13, 8.4, 2.5);
       ctx.fill();
 
-      // Sky reflection highlight
       ctx.fillStyle = '#7dd3fc';
-      ctx.globalAlpha = 0.35;
+      ctx.globalAlpha = 0.38;
       ctx.fillRect(winX - 4, y - 2.5, 5, 4);
       ctx.globalAlpha = 1;
     }
 
-    // Forward & Aft Cabin Doors
     const doorPositions = [H * 0.195, H * 0.805];
     for (const dy of doorPositions) {
       ctx.strokeStyle = '#64748b';
@@ -137,13 +156,11 @@ export function createA320FuselageTexture(
       ctx.strokeRect(winX - 18, dy - 14, 36, 28);
     }
 
-    // Overwing emergency exit outlines
     ctx.strokeStyle = '#dc2626';
     ctx.lineWidth = 2;
     ctx.strokeRect(winX - 13, H * 0.466, 26, 15);
     ctx.strokeRect(winX - 13, H * 0.492, 26, 15);
 
-    // Lower Cargo Bay Doors (right side)
     if (isRightSide) {
       const cargoX = 0.215 * W;
       ctx.strokeStyle = '#475569';
@@ -152,7 +169,6 @@ export function createA320FuselageTexture(
       ctx.strokeRect(cargoX - 14, H * 0.64, 28, 42);
     }
 
-    // Crisp Airline Title along upper forward fuselage
     ctx.save();
     ctx.translate(winX + (isRightSide ? 36 : -36), H * 0.31);
     ctx.rotate(isRightSide ? Math.PI / 2 : -Math.PI / 2);
@@ -167,11 +183,50 @@ export function createA320FuselageTexture(
   drawCabinSide(0.25, true);
   drawCabinSide(0.75, false);
 
-  // Radome nose weather radar cone seam
   ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
   ctx.fillRect(0, H * 0.085, W, 2.5);
 
   return configureColorTexture(canvas, maxAnisotropy);
+}
+
+/**
+ * Generates realistic aluminium skin panel seam & rivet bump map for A320 fuselage.
+ */
+export function createFuselageBumpTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const w = 1024;
+  const h = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.strokeStyle = '#525252';
+  ctx.lineWidth = 1;
+  for (let y = 0; y < h; y += 16) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y);
+    ctx.stroke();
+  }
+  for (let x = 0; x < w; x += 32) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, h);
+    ctx.stroke();
+  }
+
+  // Subtle recessed cabin window grooves
+  for (const xBase of [w * 0.283, w * 0.717]) {
+    for (let y = h * 0.215; y <= h * 0.785; y += 8.5) {
+      ctx.fillStyle = '#404040';
+      ctx.fillRect(xBase - 3.5, y - 2, 7, 4);
+    }
+  }
+
+  return configureDataTexture(canvas, maxAnisotropy);
 }
 
 /**
@@ -195,11 +250,9 @@ export function createWingTexture(
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 1024, 1024);
 
-  // Leading-edge anti-ice metallic silver strip
   ctx.fillStyle = '#eef2f7';
   ctx.fillRect(0, 0, 1024, 64);
 
-  // Rib & spar panel lines
   ctx.strokeStyle = 'rgba(30, 41, 59, 0.16)';
   ctx.lineWidth = 2;
   for (let i = 1; i < 14; i++) {
@@ -215,7 +268,6 @@ export function createWingTexture(
     ctx.stroke();
   }
 
-  // Overwing "NO STEP" outline
   ctx.strokeStyle = '#dc2626';
   ctx.lineWidth = 4;
   ctx.strokeRect(110, 240, 440, 320);
@@ -224,7 +276,7 @@ export function createWingTexture(
 }
 
 /**
- * Crisp tiled asphalt texture for the 3810m runway body (repeat(1, 24) avoids stretching).
+ * Crisp tiled asphalt texture for the 3810m runway body.
  */
 export function createRunwayAsphaltTileTexture(
   maxAnisotropy: number
@@ -235,33 +287,40 @@ export function createRunwayAsphaltTileTexture(
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
+  const rand = seededRand(4201);
 
   ctx.fillStyle = '#242830';
   ctx.fillRect(0, 0, w, h);
 
-  // Fine tarmac aggregate grain
-  for (let i = 0; i < 6500; i++) {
-    const x = Math.random() * w;
-    const y = Math.random() * h;
-    const v = 28 + Math.floor(Math.random() * 26);
+  for (let i = 0; i < 8500; i++) {
+    const x = rand() * w;
+    const y = rand() * h;
+    const v = 26 + Math.floor(rand() * 28);
     ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
     ctx.fillRect(x, y, 2, 2);
   }
 
-  // Subtle longitudinal tire wear tracks down center
+  // Grooved concrete slab joints
+  ctx.strokeStyle = 'rgba(10, 12, 16, 0.32)';
+  ctx.lineWidth = 1.5;
+  for (let y = 0; y < h; y += 64) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y);
+    ctx.stroke();
+  }
+
   const trackGrad = ctx.createLinearGradient(w * 0.35, 0, w * 0.65, 0);
   trackGrad.addColorStop(0, 'rgba(12,14,18,0)');
-  trackGrad.addColorStop(0.5, 'rgba(12,14,18,0.22)');
+  trackGrad.addColorStop(0.5, 'rgba(12,14,18,0.24)');
   trackGrad.addColorStop(1, 'rgba(12,14,18,0)');
   ctx.fillStyle = trackGrad;
   ctx.fillRect(w * 0.3, 0, w * 0.4, h);
 
-  // Crisp edge stripes
   ctx.fillStyle = '#e2e8f0';
   ctx.fillRect(16, 0, 8, h);
   ctx.fillRect(w - 24, 0, 8, h);
 
-  // 2 Crisp dashed centerline segments per tile
   ctx.fillStyle = '#f8fafc';
   ctx.fillRect(w / 2 - 5, 32, 10, 160);
   ctx.fillRect(w / 2 - 5, 288, 10, 160);
@@ -270,7 +329,28 @@ export function createRunwayAsphaltTileTexture(
 }
 
 /**
- * Dedicated crisp high-DPI Runway End Marking Decal (threshold piano keys, number, aiming blocks, TDZ).
+ * Coarse asphalt aggregate bump map for realistic tarmac specular reflections.
+ */
+export function createRunwayBumpTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rand = seededRand(8123);
+
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 6000; i++) {
+    const v = 90 + Math.floor(rand() * 76);
+    ctx.fillStyle = `rgb(${v},${v},${v})`;
+    ctx.fillRect(rand() * size, rand() * size, 2, 2);
+  }
+  return configureDataTexture(canvas, maxAnisotropy, 2, 48);
+}
+
+/**
+ * Dedicated crisp high-DPI Runway End Marking Decal.
  */
 export function createRunwayEndDecalTexture(
   runwayNumber: string,
@@ -282,19 +362,18 @@ export function createRunwayEndDecalTexture(
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
+  const rand = seededRand(runwayNumber === '28' ? 2800 : 1000);
 
   ctx.clearRect(0, 0, w, h);
 
-  // Rubber skid marks in touchdown zone
-  for (let s = 0; s < 48; s++) {
-    const rx = w * 0.5 + (Math.random() - 0.5) * 140;
-    const ry = 80 + Math.random() * 440;
-    const len = 35 + Math.random() * 90;
-    ctx.fillStyle = `rgba(10, 12, 16, ${0.18 + Math.random() * 0.25})`;
+  for (let s = 0; s < 56; s++) {
+    const rx = w * 0.5 + (rand() - 0.5) * 140;
+    const ry = 80 + rand() * 440;
+    const len = 35 + rand() * 90;
+    ctx.fillStyle = `rgba(10, 12, 16, ${0.18 + rand() * 0.25})`;
     ctx.fillRect(rx - 2, ry, 4, len);
   }
 
-  // Threshold bar + 12 Piano keys at bottom of decal (entry end)
   ctx.fillStyle = '#f8fafc';
   ctx.fillRect(28, h - 22, w - 56, 12);
 
@@ -307,7 +386,6 @@ export function createRunwayEndDecalTexture(
     ctx.fillRect(startX + k * (keyW + gap), h - 148, keyW, 112);
   }
 
-  // Crisp Runway Number ("28" or "10")
   ctx.save();
   ctx.fillStyle = '#f8fafc';
   ctx.font = '700 112px "Barlow Condensed", sans-serif';
@@ -316,11 +394,9 @@ export function createRunwayEndDecalTexture(
   ctx.fillText(runwayNumber, w / 2, h - 235);
   ctx.restore();
 
-  // Aiming point blocks
   ctx.fillRect(w * 0.23, h - 480, 32, 140);
   ctx.fillRect(w * 0.77 - 32, h - 480, 32, 140);
 
-  // Touchdown zone bars
   for (let b = 0; b < 3; b++) {
     const ty = h - 660 - b * 140;
     ctx.fillRect(w * 0.28, ty, 14, 72);
@@ -333,9 +409,174 @@ export function createRunwayEndDecalTexture(
 }
 
 /**
- * Generates natural organic ground terrain texture without hard grid seams.
+ * Generates a realistic 2048x2048 aerial orthophoto ground texture (farmland mosaics,
+ * Delhi urban street grids, expressway arteries, greenbelts, sandy banks) to eliminate
+ * blocky rectangular artifacts around and beyond the Google Satellite airfield zone.
  */
 export function createGroundTerrainTexture(
+  maxAnisotropy: number,
+  highRes = true
+): THREE.CanvasTexture {
+  const size = highRes ? 2048 : 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rand = seededRand(90210);
+  ctx.scale(size / 2048, size / 2048);
+
+  const S = 2048;
+  // Base warm Indo-Gangetic plain earth & olive grassland
+  ctx.fillStyle = '#5a6646';
+  ctx.fillRect(0, 0, S, S);
+
+  // Broad organic soil & foliage tonal clouds (wrapped at borders for seamless tiling)
+  const organicTones = [
+    '#4d5a3b',
+    '#636e4b',
+    '#706f4e',
+    '#7b7352',
+    '#465436',
+    '#576541',
+  ];
+  for (let i = 0; i < 240; i++) {
+    const cx = rand() * S;
+    const cy = rand() * S;
+    const r = 70 + rand() * 190;
+    ctx.fillStyle = organicTones[i % organicTones.length];
+    ctx.globalAlpha = 0.22;
+    for (const ox of [-S, 0, S]) {
+      for (const oy of [-S, 0, S]) {
+        if (cx + ox + r < 0 || cx + ox - r > S || cy + oy + r < 0 || cy + oy - r > S) continue;
+        ctx.beginPath();
+        ctx.ellipse(
+          cx + ox,
+          cy + oy,
+          r,
+          r * (0.55 + rand() * 0.55),
+          rand() * Math.PI,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+      }
+    }
+  }
+  ctx.globalAlpha = 1;
+
+  // Varied Indian agricultural field patchwork (tilted polygons, subtle irrigation bunds)
+  const cropTones = ['#5b6f3d', '#6e7c44', '#7e7d4b', '#4d6134', '#867c56', '#646f43'];
+  for (let f = 0; f < 420; f++) {
+    const fx = rand() * S;
+    const fy = rand() * S;
+    const fw = 28 + rand() * 92;
+    const fh = 22 + rand() * 76;
+    const ang = (rand() - 0.5) * 0.45 + (f % 3 === 0 ? 0.4 : 0);
+
+    ctx.save();
+    ctx.translate(fx, fy);
+    ctx.rotate(ang);
+    ctx.fillStyle = cropTones[f % cropTones.length];
+    ctx.globalAlpha = 0.42;
+    ctx.fillRect(-fw / 2, -fh / 2, fw, fh);
+    ctx.strokeStyle = 'rgba(42, 46, 32, 0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(-fw / 2, -fh / 2, fw, fh);
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+
+  // Urban colony / suburban blocks scattered between agricultural pockets
+  for (let u = 0; u < 38; u++) {
+    const ux = rand() * S;
+    const uy = rand() * S;
+    const uw = 120 + rand() * 190;
+    const uh = 100 + rand() * 160;
+    const ang = (rand() - 0.5) * 0.5;
+
+    ctx.save();
+    ctx.translate(ux, uy);
+    ctx.rotate(ang);
+    ctx.fillStyle = 'rgba(105, 102, 95, 0.52)';
+    ctx.fillRect(-uw / 2, -uh / 2, uw, uh);
+
+    // Mini street grid inside neighborhood footprint
+    ctx.strokeStyle = 'rgba(65, 68, 72, 0.58)';
+    ctx.lineWidth = 2;
+    for (let sx = -uw / 2 + 18; sx < uw / 2; sx += 20) {
+      ctx.beginPath();
+      ctx.moveTo(sx, -uh / 2);
+      ctx.lineTo(sx, uh / 2);
+      ctx.stroke();
+    }
+    for (let sy = -uh / 2 + 18; sy < uh / 2; sy += 20) {
+      ctx.beginPath();
+      ctx.moveTo(-uw / 2, sy);
+      ctx.lineTo(uw / 2, sy);
+      ctx.stroke();
+    }
+
+    // Miniature rooftop clusters
+    for (let b = 0; b < 45; b++) {
+      const bx = -uw / 2 + 4 + rand() * (uw - 12);
+      const by = -uh / 2 + 4 + rand() * (uh - 12);
+      const shade = 115 + Math.floor(rand() * 55);
+      ctx.fillStyle = `rgb(${shade},${shade - 3},${shade - 7})`;
+      ctx.fillRect(bx, by, 6 + rand() * 8, 6 + rand() * 8);
+    }
+    ctx.restore();
+  }
+
+  // Arterial paved roads & NH-style dual highways
+  ctx.lineCap = 'round';
+  for (let r = 0; r < 14; r++) {
+    const startX = rand() * S;
+    const startY = 0;
+    const endX = startX + (rand() - 0.5) * 700;
+    const endY = S;
+    ctx.strokeStyle = 'rgba(62, 66, 72, 0.78)';
+    ctx.lineWidth = r < 4 ? 7 : 4;
+    ctx.beginPath();
+    ctx.moveTo(startX, startY);
+    ctx.quadraticCurveTo(
+      (startX + endX) / 2 + (rand() - 0.5) * 180,
+      S * 0.5,
+      endX,
+      endY
+    );
+    ctx.stroke();
+  }
+  for (let r = 0; r < 10; r++) {
+    const startY = rand() * S;
+    const endY = startY + (rand() - 0.5) * 600;
+    ctx.strokeStyle = 'rgba(66, 70, 76, 0.72)';
+    ctx.lineWidth = r < 3 ? 6.5 : 3.5;
+    ctx.beginPath();
+    ctx.moveTo(0, startY);
+    ctx.quadraticCurveTo(
+      S * 0.5,
+      (startY + endY) / 2 + (rand() - 0.5) * 160,
+      S,
+      endY
+    );
+    ctx.stroke();
+  }
+
+  // Subtle fine vegetation & soil micro-grain
+  for (let g = 0; g < 16000; g++) {
+    const gx = rand() * S;
+    const gy = rand() * S;
+    ctx.fillStyle = g % 2 === 0 ? 'rgba(28, 36, 20, 0.14)' : 'rgba(205, 200, 170, 0.10)';
+    ctx.fillRect(gx, gy, 2.5, 2.5);
+  }
+
+  return configureColorTexture(canvas, maxAnisotropy, 12, 12);
+}
+
+/**
+ * Terrain surface relief bump map to give ground depth under oblique sunlight.
+ */
+export function createGroundTerrainBumpTexture(
   maxAnisotropy: number
 ): THREE.CanvasTexture {
   const size = 512;
@@ -343,26 +584,163 @@ export function createGroundTerrainTexture(
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
+  const rand = seededRand(33451);
 
-  ctx.fillStyle = '#536140';
+  ctx.fillStyle = '#808080';
   ctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 8000; i++) {
+    const v = 96 + Math.floor(rand() * 64);
+    ctx.fillStyle = `rgb(${v},${v},${v})`;
+    ctx.fillRect(rand() * size, rand() * size, 3, 3);
+  }
+  return configureDataTexture(canvas, maxAnisotropy, 20, 20);
+}
 
-  const tones = ['#495838', '#5b6845', '#676f4a', '#6f6948', '#445235'];
-  for (let i = 0; i < 320; i++) {
-    ctx.fillStyle = tones[i % tones.length];
-    const x = Math.random() * size;
-    const y = Math.random() * size;
-    const rw = 18 + Math.random() * 68;
-    const rh = 18 + Math.random() * 68;
-    ctx.globalAlpha = 0.35;
-    ctx.fillRect(x, y, rw, rh);
-    // Seamless wrap edges
-    if (x + rw > size) ctx.fillRect(x - size, y, rw, rh);
-    if (y + rh > size) ctx.fillRect(x, y - size, rw, rh);
+/**
+ * Generates high-DPI 1024x1024 architectural facade texture used across city towers,
+ * Aerocity hotels, and residential mid-rises (reflective glass bays, mullions, lit windows).
+ */
+export function createCityBuildingAtlasTexture(
+  maxAnisotropy: number,
+  variant: 'glass' | 'residential' = 'glass'
+): THREE.CanvasTexture {
+  const w = 512;
+  const h = 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  const rand = seededRand(variant === 'glass' ? 7711 : 5522);
+
+  if (variant === 'glass') {
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, '#1e3a5f');
+    grad.addColorStop(0.5, '#17304f');
+    grad.addColorStop(1, '#10233a');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Curtained glass floor bands + mullions
+    const cols = 10;
+    const rows = 26;
+    const cw = w / cols;
+    const rh = h / rows;
+
+    for (let r = 0; r < rows; r++) {
+      // Spandrel structural floor beam
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(0, r * rh, w, 7);
+
+      for (let c = 0; c < cols; c++) {
+        const px = c * cw + 3;
+        const py = r * rh + 8;
+        const pw = cw - 6;
+        const ph = rh - 10;
+        const roll = rand();
+        if (roll > 0.72) {
+          // Warm interior office glow
+          ctx.fillStyle = roll > 0.88 ? '#fde68a' : '#7dd3fc';
+          ctx.globalAlpha = 0.45 + rand() * 0.35;
+        } else {
+          // Sky reflection tint variation
+          ctx.fillStyle = roll > 0.35 ? '#38bdf8' : '#0f172a';
+          ctx.globalAlpha = 0.25 + rand() * 0.28;
+        }
+        ctx.fillRect(px, py, pw, ph);
+        ctx.globalAlpha = 1;
+      }
+    }
+
+    // Vertical aluminum mullions
+    ctx.fillStyle = '#475569';
+    for (let c = 0; c <= cols; c++) {
+      ctx.fillRect(c * cw - 1.5, 0, 3, h);
+    }
+  } else {
+    // Limestone/stucco residential & hospitality facade with recessed balconies
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(0, 0, w, h);
+
+    const cols = 8;
+    const rows = 20;
+    const cw = w / cols;
+    const rh = h / rows;
+
+    for (let r = 0; r < rows; r++) {
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(0, r * rh, w, 5);
+      for (let c = 0; c < cols; c++) {
+        const px = c * cw + 8;
+        const py = r * rh + 10;
+        const pw = cw - 16;
+        const ph = rh - 18;
+        ctx.fillStyle = rand() > 0.7 ? '#fbbf24' : '#1e293b';
+        ctx.globalAlpha = rand() > 0.7 ? 0.55 : 0.85;
+        ctx.fillRect(px, py, pw, ph);
+        ctx.globalAlpha = 1;
+
+        // Balcony rail line
+        ctx.fillStyle = '#64748b';
+        ctx.fillRect(px - 3, py + ph - 5, pw + 6, 4);
+      }
+    }
+  }
+
+  return configureColorTexture(canvas, maxAnisotropy);
+}
+
+/**
+ * Generates detailed Terminal 3 architectural glass & steel mullion curtain texture.
+ */
+export function createTerminalGlassTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const w = 1024;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  const rand = seededRand(3030);
+
+  ctx.fillStyle = '#0f2944';
+  ctx.fillRect(0, 0, w, h);
+
+  const cols = 32;
+  const rows = 4;
+  const cw = w / cols;
+  const rh = h / rows;
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      ctx.fillStyle = rand() > 0.55 ? '#bae6fd' : '#38bdf8';
+      ctx.globalAlpha = 0.16 + rand() * 0.25;
+      ctx.fillRect(c * cw + 2, r * rh + 3, cw - 4, rh - 6);
+    }
   }
   ctx.globalAlpha = 1;
 
-  return configureColorTexture(canvas, maxAnisotropy, 32, 32);
+  // Warm illuminated interior concourse lower level
+  const warmGrad = ctx.createLinearGradient(0, h * 0.5, 0, h);
+  warmGrad.addColorStop(0, 'rgba(253, 224, 71, 0)');
+  warmGrad.addColorStop(1, 'rgba(253, 224, 71, 0.28)');
+  ctx.fillStyle = warmGrad;
+  ctx.fillRect(0, h * 0.5, w, h * 0.5);
+
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 3;
+  for (let c = 0; c <= cols; c++) {
+    ctx.beginPath();
+    ctx.moveTo(c * cw, 0);
+    ctx.lineTo(c * cw, h);
+    ctx.stroke();
+  }
+  for (let r = 0; r <= rows; r++) {
+    ctx.beginPath();
+    ctx.moveTo(0, r * rh);
+    ctx.lineTo(w, r * rh);
+    ctx.stroke();
+  }
+
+  return configureColorTexture(canvas, maxAnisotropy, 3, 1);
 }
 
 /**
@@ -392,21 +770,102 @@ export function createContactShadowTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+export interface SkyLightingPreset {
+  sunDir: THREE.Vector3;
+  zenithColor: number;
+  horizonColor: number;
+  groundColor: number;
+  sunColor: number;
+  fogColor: number;
+  fogDensity: number;
+  sunIntensity: number;
+  hemiSky: number;
+  hemiGround: number;
+  hemiIntensity: number;
+  exposure: number;
+  nightFactor: number;
+}
+
+export const SKY_LIGHTING_PRESETS: Record<TimeOfDay, SkyLightingPreset> = {
+  morning: {
+    sunDir: new THREE.Vector3(220, 125, -130).normalize(),
+    zenithColor: 0x2667b8,
+    horizonColor: 0xd8e8f6,
+    groundColor: 0x7d8a96,
+    sunColor: 0xffe4bd,
+    fogColor: 0xd2e2f0,
+    fogDensity: 0.000095,
+    sunIntensity: 2.35,
+    hemiSky: 0xcbe5ff,
+    hemiGround: 0x786c57,
+    hemiIntensity: 0.95,
+    exposure: 1.06,
+    nightFactor: 0.05,
+  },
+  midday: {
+    sunDir: new THREE.Vector3(140, 235, 110).normalize(),
+    zenithColor: 0x1b59a8,
+    horizonColor: 0xb9d7f0,
+    groundColor: 0x6f8090,
+    sunColor: 0xfff6e3,
+    fogColor: 0xbcd8ee,
+    fogDensity: 0.000078,
+    sunIntensity: 2.55,
+    hemiSky: 0xcce8ff,
+    hemiGround: 0x6e6452,
+    hemiIntensity: 1.0,
+    exposure: 1.08,
+    nightFactor: 0.0,
+  },
+  golden: {
+    sunDir: new THREE.Vector3(-250, 58, -140).normalize(),
+    zenithColor: 0x22437a,
+    horizonColor: 0xf4b17b,
+    groundColor: 0x6c5347,
+    sunColor: 0xffb36b,
+    fogColor: 0xe6ad7c,
+    fogDensity: 0.000092,
+    sunIntensity: 2.45,
+    hemiSky: 0xfdcba0,
+    hemiGround: 0x5c4738,
+    hemiIntensity: 0.85,
+    exposure: 1.04,
+    nightFactor: 0.35,
+  },
+  dusk: {
+    sunDir: new THREE.Vector3(-280, 14, -180).normalize(),
+    zenithColor: 0x0b1633,
+    horizonColor: 0x8f4e5c,
+    groundColor: 0x1e2536,
+    sunColor: 0xff7b54,
+    fogColor: 0x3b354a,
+    fogDensity: 0.000105,
+    sunIntensity: 1.35,
+    hemiSky: 0x5c6d9c,
+    hemiGround: 0x262833,
+    hemiIntensity: 0.72,
+    exposure: 1.12,
+    nightFactor: 0.85,
+  },
+};
+
 /**
  * Atmospheric Sky Dome ShaderMaterial with Rayleigh zenith-horizon gradient and sun disc glow.
  */
 export function createSkyDomeMaterial(
-  sunDirection: THREE.Vector3
+  sunDirection: THREE.Vector3,
+  preset: TimeOfDay = 'midday'
 ): THREE.ShaderMaterial {
+  const cfg = SKY_LIGHTING_PRESETS[preset];
   return new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     uniforms: {
       uSunDir: { value: sunDirection.clone().normalize() },
-      uZenithColor: { value: new THREE.Color(0x1f5ca8) },
-      uHorizonColor: { value: new THREE.Color(0xb6d4ee) },
-      uGroundColor: { value: new THREE.Color(0x6d7d8c) },
-      uSunColor: { value: new THREE.Color(0xfff4d8) },
+      uZenithColor: { value: new THREE.Color(cfg.zenithColor) },
+      uHorizonColor: { value: new THREE.Color(cfg.horizonColor) },
+      uGroundColor: { value: new THREE.Color(cfg.groundColor) },
+      uSunColor: { value: new THREE.Color(cfg.sunColor) },
     },
     vertexShader: `
       varying vec3 vWorldDir;
@@ -428,17 +887,33 @@ export function createSkyDomeMaterial(
         vec3 dir = normalize(vWorldDir);
         float h = clamp(dir.y, -1.0, 1.0);
         vec3 sky = h >= 0.0
-          ? mix(uHorizonColor, uZenithColor, pow(h, 0.52))
+          ? mix(uHorizonColor, uZenithColor, pow(h, 0.50))
           : mix(uHorizonColor, uGroundColor, pow(-h, 0.45));
 
-        float sunAmt = max(dot(dir, normalize(uSunDir)), 0.0);
-        float sunGlow = pow(sunAmt, 14.0) * 0.28 + pow(sunAmt, 220.0) * 0.85;
+        vec3 sunDirN = normalize(uSunDir);
+        float sunAmt = max(dot(dir, sunDirN), 0.0);
+        // Atmospheric Mie scatter horizon band + bright solar disc
+        float horizonMie = pow(sunAmt, 4.0) * (1.0 - smoothstep(0.0, 0.35, max(h, 0.0))) * 0.25;
+        float sunGlow = pow(sunAmt, 16.0) * 0.32 + pow(sunAmt, 260.0) * 1.1 + horizonMie;
         vec3 finalCol = sky + uSunColor * sunGlow;
         gl_FragColor = vec4(finalCol, 1.0);
       }
     `,
   });
 }
+
+export function applySkyPresetToMaterial(
+  mat: THREE.ShaderMaterial,
+  preset: TimeOfDay
+): void {
+  const cfg = SKY_LIGHTING_PRESETS[preset];
+  (mat.uniforms.uSunDir.value as THREE.Vector3).copy(cfg.sunDir);
+  (mat.uniforms.uZenithColor.value as THREE.Color).setHex(cfg.zenithColor);
+  (mat.uniforms.uHorizonColor.value as THREE.Color).setHex(cfg.horizonColor);
+  (mat.uniforms.uGroundColor.value as THREE.Color).setHex(cfg.groundColor);
+  (mat.uniforms.uSunColor.value as THREE.Color).setHex(cfg.sunColor);
+}
+
 
 /**
  * Live 3D Cockpit Glass Displays (PFD + ND/ECAM) with quality-aware canvas resolution.

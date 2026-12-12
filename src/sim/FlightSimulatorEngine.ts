@@ -10,7 +10,11 @@ import {
   GEAR_HEIGHT_M,
   RUNWAY_HALF_LEN,
 } from './flightPhysics';
-import { createContactShadowTexture } from './proceduralTextures';
+import { loadGoogleSatelliteMosaic } from './googleMapsTerrain';
+import {
+  createContactShadowTexture,
+  SKY_LIGHTING_PRESETS,
+} from './proceduralTextures';
 import {
   CameraMode,
   FlightControlsInput,
@@ -19,6 +23,7 @@ import {
   SimScreen,
   SimSettings,
   SpawnPreset,
+  TimeOfDay,
 } from './types';
 
 function detectSoftwareGl(): boolean {
@@ -44,7 +49,6 @@ const _aircraftForward = new THREE.Vector3();
 const _aircraftUp = new THREE.Vector3();
 const _worldPos = new THREE.Vector3();
 const _worldQuat = new THREE.Quaternion();
-const _sunDirection = new THREE.Vector3(140, 210, 120).normalize();
 
 export class FlightSimulatorEngine {
   private container: HTMLElement;
@@ -55,12 +59,16 @@ export class FlightSimulatorEngine {
   private isSoftwareGl: boolean;
 
   private sunLight: THREE.DirectionalLight;
+  private hemiLight: THREE.HemisphereLight;
+  private rimLight: THREE.DirectionalLight;
+  private activeSunOffset = new THREE.Vector3(140, 235, 110);
   private aircraft: A320ModelHandle;
   private airport: DelhiAirportHandle;
   private crashFx: CrashEffectsManager;
   private contactShadow: THREE.Mesh;
   private physics: FlightPhysicsEngine;
   private audio: FlightAudioEngine;
+  private onGoogleMosaicReady?: (active: boolean) => void;
 
   private screenMode: SimScreen = 'home';
   private cameraMode: CameraMode = 'external';
@@ -101,12 +109,14 @@ export class FlightSimulatorEngine {
     container: HTMLElement,
     initialSettings: SimSettings,
     onTelemetry: (t: FlightTelemetry) => void,
-    onContextLost?: (lost: boolean) => void
+    onContextLost?: (lost: boolean) => void,
+    onGoogleMosaicReady?: (active: boolean) => void
   ) {
     this.container = container;
     this.settings = initialSettings;
     this.onTelemetry = onTelemetry;
     this.onContextLostCb = onContextLost;
+    this.onGoogleMosaicReady = onGoogleMosaicReady;
     this.isSoftwareGl = detectSoftwareGl();
 
     // Determine initial concrete tier (mobile starts lighter when adaptive)
@@ -164,15 +174,26 @@ export class FlightSimulatorEngine {
     this.controls.maxDistance = 210;
     this.controls.maxPolarAngle = Math.PI * 0.49;
 
-    // 4. Balanced 3-Point Outdoor Lighting Rig
-    const hemiLight = new THREE.HemisphereLight(0xc2e2ff, 0x6b604f, 0.9);
-    this.scene.add(hemiLight);
+    // 4. Balanced 3-Point Outdoor Lighting Rig (driven by TimeOfDay preset)
+    const skyPreset = SKY_LIGHTING_PRESETS[initialSettings.timeOfDay ?? 'midday'];
+    this.scene.background = new THREE.Color(skyPreset.fogColor);
+    this.scene.fog = new THREE.FogExp2(skyPreset.fogColor, skyPreset.fogDensity);
+    this.renderer.toneMappingExposure = skyPreset.exposure;
 
-    const sunLight = new THREE.DirectionalLight(0xfff1dc, 2.35);
-    sunLight.position.set(140, 210, 120);
+    const hemiLight = new THREE.HemisphereLight(
+      skyPreset.hemiSky,
+      skyPreset.hemiGround,
+      skyPreset.hemiIntensity
+    );
+    this.scene.add(hemiLight);
+    this.hemiLight = hemiLight;
+
+    const sunLight = new THREE.DirectionalLight(skyPreset.sunColor, skyPreset.sunIntensity);
+    this.activeSunOffset.copy(skyPreset.sunDir).multiplyScalar(280);
+    sunLight.position.copy(this.activeSunOffset);
     sunLight.shadow.camera.near = 10;
-    sunLight.shadow.camera.far = 620;
-    const d = 55;
+    sunLight.shadow.camera.far = 720;
+    const d = 65;
     sunLight.shadow.camera.left = -d;
     sunLight.shadow.camera.right = d;
     sunLight.shadow.camera.top = d;
@@ -183,9 +204,10 @@ export class FlightSimulatorEngine {
     this.scene.add(sunLight.target);
     this.sunLight = sunLight;
 
-    const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.48);
+    const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.45);
     rimLight.position.set(-160, 80, -180);
     this.scene.add(rimLight);
+    this.rimLight = rimLight;
 
     // 5. Physics, Aircraft, Airport, Crash VFX & Contact Shadow
     this.physics = new FlightPhysicsEngine(initialSettings.spawnPreset);
@@ -199,11 +221,20 @@ export class FlightSimulatorEngine {
     this.airport = createDelhiAirportWorld(
       maxAnisotropy,
       (x, z) => this.physics.getTerrainHeightAt(x, z),
-      _sunDirection,
-      this.activeQualityTier
+      skyPreset.sunDir,
+      this.activeQualityTier,
+      initialSettings.timeOfDay ?? 'midday'
     );
+    this.airport.setGoogleSatelliteVisible(initialSettings.useGoogleSatellite ?? true);
     this.scene.add(this.airport.group);
     this.physics.setObstacles(this.airport.obstacles);
+
+    // Load real Google Maps 2D Satellite tile mosaic over VIDP airfield in background (1-shot cached)
+    void loadGoogleSatelliteMosaic(maxAnisotropy).then((mosaic) => {
+      if (this.disposed || !mosaic) return;
+      this.airport.attachGoogleSatelliteOverlay(mosaic);
+      this.onGoogleMosaicReady?.(mosaic.fromGoogle);
+    });
 
     this.crashFx = new CrashEffectsManager();
     this.scene.add(this.crashFx.mesh);
@@ -393,8 +424,25 @@ export class FlightSimulatorEngine {
     this.flightInput = input;
   }
 
+  public applyTimeOfDay(preset: TimeOfDay): void {
+    const cfg = SKY_LIGHTING_PRESETS[preset];
+    this.activeSunOffset.copy(cfg.sunDir).multiplyScalar(280);
+    this.sunLight.color.setHex(cfg.sunColor);
+    this.sunLight.intensity = cfg.sunIntensity;
+    this.hemiLight.color.setHex(cfg.hemiSky);
+    this.hemiLight.groundColor.setHex(cfg.hemiGround);
+    this.hemiLight.intensity = cfg.hemiIntensity;
+    this.rimLight.intensity = preset === 'dusk' ? 0.3 : 0.45;
+    this.renderer.toneMappingExposure = cfg.exposure;
+    this.scene.background = new THREE.Color(cfg.fogColor);
+    this.scene.fog = new THREE.FogExp2(cfg.fogColor, cfg.fogDensity);
+    this.airport.setTimeOfDay(preset);
+  }
+
   public updateSettings(next: SimSettings): void {
     const qualityChanged = next.graphicsQuality !== this.settings.graphicsQuality;
+    const timeChanged = next.timeOfDay !== this.settings.timeOfDay;
+    const satChanged = next.useGoogleSatellite !== this.settings.useGoogleSatellite;
     this.settings = next;
     this.audio.setConfig(next.soundEnabled, next.soundVolume);
 
@@ -402,6 +450,12 @@ export class FlightSimulatorEngine {
       const targetTier: 'low' | 'medium' | 'high' =
         next.graphicsQuality === 'adaptive' ? 'medium' : next.graphicsQuality;
       this.applyQualityTier(targetTier);
+    }
+    if (timeChanged) {
+      this.applyTimeOfDay(next.timeOfDay);
+    }
+    if (satChanged) {
+      this.airport.setGoogleSatelliteVisible(next.useGoogleSatellite);
     }
   }
 
@@ -554,9 +608,11 @@ export class FlightSimulatorEngine {
     this.contactShadow.scale.set(scale, 1, scale);
 
     if (this.sunLight.castShadow) {
-      this.sunLight.position.set(pos.x + 120, pos.y + 190, pos.z + 90);
+      this.sunLight.position.copy(pos).add(this.activeSunOffset);
       this.sunLight.target.position.copy(pos);
       this.sunLight.target.updateMatrixWorld();
+    } else {
+      this.sunLight.position.copy(this.activeSunOffset);
     }
   }
 

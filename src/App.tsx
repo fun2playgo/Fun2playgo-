@@ -1,0 +1,294 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { RotateCw } from 'lucide-react';
+import { FlightHUD } from './components/FlightHUD';
+import { HomeScreen } from './components/HomeScreen';
+import { SettingsModal } from './components/SettingsModal';
+import { FlightSimulatorEngine } from './sim/FlightSimulatorEngine';
+import {
+  CameraMode,
+  DELHI_AIRPORT,
+  FlightControlsInput,
+  FlightTelemetry,
+  SimScreen,
+  SimSettings,
+  SpawnPreset,
+} from './sim/types';
+
+const SETTINGS_STORAGE_KEY = 'f2pg_flightsim_settings_v2';
+
+const DEFAULT_SETTINGS: SimSettings = {
+  sensitivity: 1.0,
+  invertPitch: false,
+  soundEnabled: true,
+  soundVolume: 0.65,
+  windKnots: 6,
+  turbulence: 0.15,
+  showHudPfd: true,
+  spawnPreset: 'runway28',
+  graphicsQuality: 'adaptive',
+};
+
+const INITIAL_TELEMETRY: FlightTelemetry = {
+  x: 0,
+  y: 3.15,
+  z: 1765,
+  pitchDeg: 0,
+  rollDeg: 0,
+  headingDeg: DELHI_AIRPORT.runwayHeadingDeg,
+  airspeedKts: 0,
+  groundSpeedKts: 0,
+  verticalSpeedFpm: 0,
+  altitudeFt: DELHI_AIRPORT.elevationFt,
+  aglFt: 0,
+  mach: 0,
+  aoaDeg: 0,
+  gForce: 1.0,
+  throttlePercent: 0,
+  n1Percent: 21,
+  egtCelsius: 410,
+  fuelFlowKgHr: 780,
+  fuelRemainingKg: 14200,
+  flaps: 1,
+  flapsAngleDeg: 10,
+  gearDown: true,
+  gearPosition: 1,
+  brakesActive: false,
+  onGround: true,
+  onRunway: true,
+  flightState: 'PARKED',
+  integrityPct: 100,
+  crashed: false,
+  crashReason: null,
+  crashLabel: null,
+  stallWarning: false,
+  overspeedWarning: false,
+  distanceToRunwayNm: 0,
+  glideslopeDeviationDeg: 0,
+  lastTouchdownFpm: null,
+  lastTouchdownRating: null,
+};
+
+function loadSavedSettings(): SimSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return DEFAULT_SETTINGS;
+    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+async function requestLandscapeAndFullscreen(): Promise<void> {
+  try {
+    if (navigator.maxTouchPoints > 0 && document.documentElement.requestFullscreen) {
+      await document.documentElement.requestFullscreen();
+    }
+  } catch {
+    // Fullscreen may be restricted by iframe or browser policy
+  }
+  try {
+    const orientation = screen.orientation as ScreenOrientation & {
+      lock?: (orientation: string) => Promise<void>;
+    };
+    if (orientation?.lock) {
+      await orientation.lock('landscape');
+    }
+  } catch {
+    // Orientation lock is unavailable on desktop or iOS Safari; rotate overlay handles fallback
+  }
+}
+
+export default function App() {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<FlightSimulatorEngine | null>(null);
+
+  const [settings, setSettings] = useState<SimSettings>(() => loadSavedSettings());
+  const [screen, setScreen] = useState<SimScreen>('home');
+  const [cameraMode, setCameraMode] = useState<CameraMode>('chase');
+  const [paused, setPaused] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [contextLost, setContextLost] = useState(false);
+  const [telemetry, setTelemetry] = useState<FlightTelemetry>(INITIAL_TELEMETRY);
+  const [isPortraitMobile, setIsPortraitMobile] = useState(false);
+  const [dismissPortraitNotice, setDismissPortraitNotice] = useState(false);
+
+  // Monitor viewport orientation for mobile landscape enforcement
+  useEffect(() => {
+    const checkOrientation = () => {
+      const isTouch = navigator.maxTouchPoints > 0;
+      const portrait = window.innerHeight > window.innerWidth && window.innerWidth < 768;
+      setIsPortraitMobile(isTouch && portrait);
+      if (!portrait) setDismissPortraitNotice(false);
+    };
+    checkOrientation();
+    window.addEventListener('resize', checkOrientation);
+    window.addEventListener('orientationchange', checkOrientation);
+    return () => {
+      window.removeEventListener('resize', checkOrientation);
+      window.removeEventListener('orientationchange', checkOrientation);
+    };
+  }, []);
+
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    const engine = new FlightSimulatorEngine(
+      container,
+      settings,
+      (nextTelemetry) => setTelemetry(nextTelemetry),
+      (lost) => setContextLost(lost)
+    );
+    engineRef.current = engine;
+
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleSettingsChange = useCallback((next: SimSettings) => {
+    setSettings(next);
+    try {
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota errors
+    }
+    engineRef.current?.updateSettings(next);
+  }, []);
+
+  const handleSelectSpawn = useCallback(
+    (spawnPreset: SpawnPreset) => {
+      handleSettingsChange({ ...settings, spawnPreset });
+    },
+    [handleSettingsChange, settings]
+  );
+
+  const handleFlyNow = useCallback(() => {
+    engineRef.current?.initAudioOnGesture();
+    void requestLandscapeAndFullscreen();
+    const initialCam: CameraMode =
+      settings.spawnPreset === 'approach28' ? 'cockpit' : 'chase';
+    setCameraMode(initialCam);
+    setPaused(false);
+    setScreen('flight');
+    engineRef.current?.startFlight(settings.spawnPreset);
+  }, [settings.spawnPreset]);
+
+  const handleExitHome = useCallback(() => {
+    setPaused(false);
+    setScreen('home');
+    engineRef.current?.setScreenMode('home');
+  }, []);
+
+  const handleCameraChange = useCallback((mode: CameraMode) => {
+    setCameraMode(mode);
+    engineRef.current?.setCameraMode(mode);
+  }, []);
+
+  const handleControlsChange = useCallback((input: FlightControlsInput) => {
+    engineRef.current?.setControlsInput(input);
+  }, []);
+
+  const handleTogglePause = useCallback(() => {
+    setPaused((prev) => {
+      const next = !prev;
+      engineRef.current?.setPaused(next);
+      return next;
+    });
+  }, []);
+
+  const handleResetFlight = useCallback(() => {
+    setPaused(false);
+    const initialCam: CameraMode =
+      settings.spawnPreset === 'approach28' ? 'cockpit' : 'chase';
+    setCameraMode(initialCam);
+    engineRef.current?.startFlight(settings.spawnPreset);
+  }, [settings.spawnPreset]);
+
+  const handleToggleSound = useCallback(() => {
+    engineRef.current?.initAudioOnGesture();
+    handleSettingsChange({ ...settings, soundEnabled: !settings.soundEnabled });
+  }, [handleSettingsChange, settings]);
+
+  return (
+    <main className="relative h-[100dvh] w-[100vw] overflow-hidden bg-[#090d14]">
+      <div
+        ref={mountRef}
+        className="fixed inset-0 h-full w-full"
+        aria-label="3D Flight Simulator Viewport"
+      />
+
+      {contextLost && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#090d14]/95 p-6 text-center">
+          <div className="max-w-md border border-slate-700 bg-[#0d1422] p-6">
+            <h2 className="font-display text-2xl font-bold text-white">
+              Graphics Context Interrupted
+            </h2>
+            <p className="mt-2 text-sm text-slate-300">
+              WebGL rendering was paused by the browser. Reload or wait for restoration to resume flying.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {screen === 'home' && (
+        <HomeScreen
+          spawnPreset={settings.spawnPreset}
+          onSelectSpawn={handleSelectSpawn}
+          onFlyNow={handleFlyNow}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+      )}
+
+      {screen === 'flight' && (
+        <FlightHUD
+          telemetry={telemetry}
+          cameraMode={cameraMode}
+          paused={paused}
+          settings={settings}
+          onControlsChange={handleControlsChange}
+          onCameraChange={handleCameraChange}
+          onTogglePause={handleTogglePause}
+          onResetFlight={handleResetFlight}
+          onToggleSound={handleToggleSound}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onExitHome={handleExitHome}
+        />
+      )}
+
+      <SettingsModal
+        open={settingsOpen}
+        settings={settings}
+        onChange={handleSettingsChange}
+        onClose={() => setSettingsOpen(false)}
+      />
+
+      {/* Mobile Portrait Orientation Guard Overlay */}
+      {isPortraitMobile && !dismissPortraitNotice && (
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#070b12]/96 p-6 text-center">
+          <div className="mb-4 flex h-16 w-16 items-center justify-center border border-amber-400/60 bg-amber-500/15 text-amber-400">
+            <RotateCw className="h-8 w-8" />
+          </div>
+          <h2 className="font-display text-2xl font-bold tracking-wide text-white">
+            Rotate Device to Landscape
+          </h2>
+          <p className="mt-2 max-w-xs text-sm text-slate-300">
+            Fun2PlayGo Flight Simulator is built for horizontal 16:9 widescreen flight controls.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              void requestLandscapeAndFullscreen();
+              setDismissPortraitNotice(true);
+            }}
+            className="mt-6 min-h-[44px] border border-slate-700 bg-slate-900 px-5 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+          >
+            Lock Landscape / Continue
+          </button>
+        </div>
+      )}
+    </main>
+  );
+}

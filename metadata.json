@@ -1,0 +1,6 @@
+{
+  "name": "Fun2PlayGo Flight Simulator",
+  "description": "A realistic 3D commercial aviation flight simulator built with real-time WebGL PBR rendering, 6-DOF flight physics, functional cockpit instrumentation, and adaptive mobile and desktop controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

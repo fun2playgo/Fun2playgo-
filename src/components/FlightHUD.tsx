@@ -1135,7 +1135,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
               Simulation Paused
             </h2>
             <p className="mt-1 text-xs text-slate-400">
-              Airbus A320-200 · VIDP Delhi · {telemetry.flightState}
+              {telemetry.aircraftName} · VIDP Delhi · {telemetry.flightState}
             </p>
             <div className="mt-4 flex flex-col gap-2">
               <button

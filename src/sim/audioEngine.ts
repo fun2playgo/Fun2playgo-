@@ -161,7 +161,12 @@ export class FlightAudioEngine {
     const n1 = telemetry.crashed ? 0 : Math.max(0.2, telemetry.n1Percent / 100);
 
     if (this.turbineOsc && this.turbineGain) {
-      this.turbineOsc.frequency.setTargetAtTime(95 + n1 * 235, now, 0.08);
+      const isProp = telemetry.engineType === 'turboprop';
+      this.turbineOsc.frequency.setTargetAtTime(
+        isProp ? 58 + n1 * 105 : 95 + n1 * 235,
+        now,
+        0.08
+      );
       this.turbineGain.gain.setTargetAtTime(
         telemetry.crashed ? 0 : 0.04 + n1 * 0.14,
         now,

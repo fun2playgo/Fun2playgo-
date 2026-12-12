@@ -1,12 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RotateCw } from 'lucide-react';
+import { AircraftHangarModal, HangarTab } from './components/AircraftHangarModal';
 import { ControlsModal } from './components/ControlsModal';
 import { FlightHUD } from './components/FlightHUD';
 import { HomeScreen } from './components/HomeScreen';
 import { SettingsModal } from './components/SettingsModal';
+import { getAircraftSpec } from './sim/aircraftCatalog';
 import { FlightSimulatorEngine } from './sim/FlightSimulatorEngine';
 import {
+  DEFAULT_CUSTOM_LIVERY,
+  resolveLivery,
+} from './sim/liveryCatalog';
+import {
+  AircraftId,
   CameraMode,
+  CustomLiveryConfig,
   DELHI_AIRPORT,
   FlightControlsInput,
   FlightTelemetry,
@@ -29,9 +37,17 @@ const DEFAULT_SETTINGS: SimSettings = {
   graphicsQuality: 'adaptive',
   timeOfDay: 'midday',
   useGoogleSatellite: true,
+  selectedAircraftId: 'a320',
+  selectedLiveryId: 'a320__default',
+  customLivery: DEFAULT_CUSTOM_LIVERY,
+  preferredCameraMode: 'chase',
 };
 
 const INITIAL_TELEMETRY: FlightTelemetry = {
+  aircraftId: 'a320',
+  aircraftName: 'Airbus A320-200',
+  icaoType: 'A320',
+  engineType: 'turbofan',
   x: 0,
   y: 3.15,
   z: 1765,
@@ -75,7 +91,21 @@ function loadSavedSettings(): SimSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return DEFAULT_SETTINGS;
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    const parsed = JSON.parse(raw) as Partial<SimSettings>;
+    const merged: SimSettings = {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      customLivery: {
+        ...DEFAULT_CUSTOM_LIVERY,
+        ...(parsed.customLivery ?? {}),
+      },
+    };
+    // Ensure valid spec & livery id on restore
+    const spec = getAircraftSpec(merged.selectedAircraftId);
+    const livery = resolveLivery(spec.id, merged.selectedLiveryId, merged.customLivery);
+    merged.selectedAircraftId = spec.id;
+    merged.selectedLiveryId = livery.id;
+    return merged;
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -107,7 +137,11 @@ export default function App() {
 
   const [settings, setSettings] = useState<SimSettings>(() => loadSavedSettings());
   const [screen, setScreen] = useState<SimScreen>('home');
-  const [cameraMode, setCameraMode] = useState<CameraMode>('chase');
+  const [hangarTab, setHangarTab] = useState<HangarTab>('aircraft');
+  const [hangarAutoRotate, setHangarAutoRotate] = useState(true);
+  const [cameraMode, setCameraMode] = useState<CameraMode>(
+    () => loadSavedSettings().preferredCameraMode
+  );
   const [paused, setPaused] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [controlsOpen, setControlsOpen] = useState(false);
@@ -119,14 +153,12 @@ export default function App() {
   const [quotaExceeded, setQuotaExceeded] = useState(false);
   const [googleMosaicActive, setGoogleMosaicActive] = useState(false);
 
-  // Listen for Google Maps Demo Key quota exhaustion events globally
   useEffect(() => {
     const onQuotaExceeded = () => setQuotaExceeded(true);
     window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
     return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
   }, []);
 
-  // Monitor viewport orientation for mobile landscape enforcement
   useEffect(() => {
     const checkOrientation = () => {
       const isTouch = navigator.maxTouchPoints > 0;
@@ -180,17 +212,64 @@ export default function App() {
     [handleSettingsChange, settings]
   );
 
+  const handleSelectAircraft = useCallback(
+    (aircraftId: AircraftId) => {
+      const matchedLivery = resolveLivery(
+        aircraftId,
+        settings.selectedLiveryId,
+        settings.customLivery
+      );
+      handleSettingsChange({
+        ...settings,
+        selectedAircraftId: aircraftId,
+        selectedLiveryId: matchedLivery.id,
+      });
+    },
+    [handleSettingsChange, settings]
+  );
+
+  const handleSelectLivery = useCallback(
+    (liveryId: string) => {
+      handleSettingsChange({
+        ...settings,
+        selectedLiveryId: liveryId,
+      });
+    },
+    [handleSettingsChange, settings]
+  );
+
+  const handleUpdateCustomLivery = useCallback(
+    (customLivery: CustomLiveryConfig, applyNow: boolean) => {
+      handleSettingsChange({
+        ...settings,
+        customLivery,
+        selectedLiveryId: applyNow
+          ? `${settings.selectedAircraftId}__custom`
+          : settings.selectedLiveryId,
+      });
+    },
+    [handleSettingsChange, settings]
+  );
+
+  const handleOpenHangar = useCallback((initialTab: HangarTab) => {
+    setHangarTab(initialTab);
+    setScreen('hangar');
+    engineRef.current?.setScreenMode('hangar');
+  }, []);
+
   const handleFlyNow = useCallback(() => {
     engineRef.current?.initAudioOnGesture();
     void requestLandscapeAndFullscreen();
     const initialCam: CameraMode =
-      settings.spawnPreset === 'approach28' ? 'cockpit' : 'chase';
+      settings.spawnPreset === 'approach28'
+        ? 'cockpit'
+        : settings.preferredCameraMode ?? 'chase';
     setCameraMode(initialCam);
     setPaused(false);
     setFlightRunId((id) => id + 1);
     setScreen('flight');
     engineRef.current?.startFlight(settings.spawnPreset);
-  }, [settings.spawnPreset]);
+  }, [settings.preferredCameraMode, settings.spawnPreset]);
 
   const handleExitHome = useCallback(() => {
     setPaused(false);
@@ -198,10 +277,15 @@ export default function App() {
     engineRef.current?.setScreenMode('home');
   }, []);
 
-  const handleCameraChange = useCallback((mode: CameraMode) => {
-    setCameraMode(mode);
-    engineRef.current?.setCameraMode(mode);
-  }, []);
+  const handleCameraChange = useCallback(
+    (mode: CameraMode) => {
+      setCameraMode(mode);
+      engineRef.current?.setCameraMode(mode);
+      // Persist preferred camera mode
+      handleSettingsChange({ ...settings, preferredCameraMode: mode });
+    },
+    [handleSettingsChange, settings]
+  );
 
   const handleControlsChange = useCallback((input: FlightControlsInput) => {
     engineRef.current?.setControlsInput(input);
@@ -220,10 +304,12 @@ export default function App() {
     setPaused(false);
     setFlightRunId((id) => id + 1);
     const initialCam: CameraMode =
-      settings.spawnPreset === 'approach28' ? 'cockpit' : 'chase';
+      settings.spawnPreset === 'approach28'
+        ? 'cockpit'
+        : settings.preferredCameraMode ?? 'chase';
     setCameraMode(initialCam);
     engineRef.current?.startFlight(settings.spawnPreset);
-  }, [settings.spawnPreset]);
+  }, [settings.preferredCameraMode, settings.spawnPreset]);
 
   const handleToggleSound = useCallback(() => {
     engineRef.current?.initAudioOnGesture();
@@ -234,7 +320,6 @@ export default function App() {
     engineRef.current?.initAudioOnGesture();
   }, []);
 
-  // Global PC keyboard helpers for modals & Home Screen quick launch
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Escape') {
@@ -246,6 +331,11 @@ export default function App() {
         if (settingsOpen) {
           e.preventDefault();
           setSettingsOpen(false);
+          return;
+        }
+        if (screen === 'hangar') {
+          e.preventDefault();
+          handleExitHome();
           return;
         }
       }
@@ -264,7 +354,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [controlsOpen, handleFlyNow, screen, settingsOpen]);
+  }, [controlsOpen, handleExitHome, handleFlyNow, screen, settingsOpen]);
 
   return (
     <main className="relative h-[100dvh] w-[100vw] overflow-hidden bg-[#090d14]">
@@ -307,10 +397,36 @@ export default function App() {
       {screen === 'home' && (
         <HomeScreen
           spawnPreset={settings.spawnPreset}
+          selectedAircraftId={settings.selectedAircraftId}
+          selectedLiveryId={settings.selectedLiveryId}
+          customLivery={settings.customLivery}
           onSelectSpawn={handleSelectSpawn}
           onFlyNow={handleFlyNow}
+          onOpenAircraftSelect={() => handleOpenHangar('aircraft')}
+          onOpenLiveries={() => handleOpenHangar('liveries')}
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenControls={() => setControlsOpen(true)}
+        />
+      )}
+
+      {screen === 'hangar' && (
+        <AircraftHangarModal
+          initialTab={hangarTab}
+          selectedAircraftId={settings.selectedAircraftId}
+          selectedLiveryId={settings.selectedLiveryId}
+          customLivery={settings.customLivery}
+          autoRotate={hangarAutoRotate}
+          onSelectAircraft={handleSelectAircraft}
+          onSelectLivery={handleSelectLivery}
+          onUpdateCustomLivery={handleUpdateCustomLivery}
+          onToggleAutoRotate={(enabled) => {
+            setHangarAutoRotate(enabled);
+            engineRef.current?.setHangarAutoRotate(enabled);
+          }}
+          onZoom={(factor) => engineRef.current?.zoomHangarCamera(factor)}
+          onResetCamera={() => engineRef.current?.resetHangarCamera()}
+          onBack={handleExitHome}
+          onFlyNow={handleFlyNow}
         />
       )}
 

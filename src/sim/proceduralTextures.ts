@@ -1,5 +1,13 @@
 import * as THREE from 'three';
-import { FlightTelemetry, TimeOfDay } from './types';
+import { AIRCRAFT_CATALOG } from './aircraftCatalog';
+import { LIVERY_CATALOG } from './liveryCatalog';
+import {
+  AircraftSpec,
+  FlightTelemetry,
+  LiveryDefinition,
+  LiveryEmblem,
+  TimeOfDay,
+} from './types';
 
 function configureColorTexture(
   canvas: HTMLCanvasElement,
@@ -45,10 +53,125 @@ function seededRand(seed: number): () => number {
   };
 }
 
+function drawTailEmblem(
+  ctx: CanvasRenderingContext2D,
+  emblem: LiveryEmblem,
+  cx: number,
+  cy: number,
+  scale: number,
+  primary: string,
+  secondary: string
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+
+  if (emblem === 'wings') {
+    ctx.fillStyle = primary;
+    for (let i = 0; i < 4; i++) {
+      ctx.beginPath();
+      ctx.moveTo(-80 + i * 16, 40 - i * 24);
+      ctx.lineTo(90, -55 + i * 14);
+      ctx.lineTo(70, -35 + i * 14);
+      ctx.lineTo(-55 + i * 16, 52 - i * 24);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.fillStyle = secondary;
+    ctx.beginPath();
+    ctx.moveTo(-60, 58);
+    ctx.lineTo(85, -2);
+    ctx.lineTo(65, 18);
+    ctx.closePath();
+    ctx.fill();
+  } else if (emblem === 'sunburst') {
+    ctx.fillStyle = primary;
+    ctx.beginPath();
+    ctx.arc(0, 0, 54, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = secondary;
+    ctx.lineWidth = 8;
+    for (let a = 0; a < 12; a++) {
+      const rad = (a / 12) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(rad) * 38, Math.sin(rad) * 38);
+      ctx.lineTo(Math.cos(rad) * 92, Math.sin(rad) * 92);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(0, 0, 22, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (emblem === 'crest') {
+    ctx.strokeStyle = primary;
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.arc(0, 0, 72, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = secondary;
+    ctx.beginPath();
+    ctx.moveTo(-42, 34);
+    ctx.quadraticCurveTo(0, -68, 52, -32);
+    ctx.quadraticCurveTo(6, -12, -24, 42);
+    ctx.closePath();
+    ctx.fill();
+  } else if (emblem === 'compass') {
+    ctx.fillStyle = primary;
+    for (let i = 0; i < 4; i++) {
+      ctx.save();
+      ctx.rotate((i * Math.PI) / 2);
+      ctx.beginPath();
+      ctx.moveTo(0, -86);
+      ctx.lineTo(18, 0);
+      ctx.lineTo(-18, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.fillStyle = secondary;
+    ctx.beginPath();
+    ctx.arc(0, 0, 22, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (emblem === 'tulip') {
+    ctx.fillStyle = primary;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 76, 76, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = secondary;
+    ctx.beginPath();
+    ctx.moveTo(0, -52);
+    ctx.quadraticCurveTo(44, -10, 20, 44);
+    ctx.lineTo(-20, 44);
+    ctx.quadraticCurveTo(-44, -10, 0, -52);
+    ctx.fill();
+  } else {
+    // star
+    ctx.fillStyle = primary;
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 === 0 ? 78 : 34;
+      const rad = (i / 10) * Math.PI * 2 - Math.PI / 2;
+      if (i === 0) ctx.moveTo(Math.cos(rad) * r, Math.sin(rad) * r);
+      else ctx.lineTo(Math.cos(rad) * r, Math.sin(rad) * r);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = secondary;
+    ctx.beginPath();
+    ctx.arc(0, 0, 20, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
 /**
- * Generates high-detail Airbus A320 fuselage livery & structural panel texture.
+ * Generates high-detail shared fuselage livery & structural panel texture
+ * dynamically parameterized by aircraft type and any of the 125+ airline liveries.
  */
-export function createA320FuselageTexture(
+export function createAircraftFuselageTexture(
+  spec: AircraftSpec,
+  livery: LiveryDefinition,
   maxAnisotropy: number,
   highRes = true
 ): THREE.CanvasTexture {
@@ -64,14 +187,14 @@ export function createA320FuselageTexture(
   const W = 2048;
   const H = 1024;
 
-  // Pearl white fuselage upper skin
-  ctx.fillStyle = '#f4f7fb';
+  // Base fuselage skin
+  ctx.fillStyle = livery.fuselageColor;
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle metallic shading & fuselage station panel seams
+  // Subtle fuselage station seams
   for (let y = 0; y < H; y += 32) {
     ctx.fillStyle =
-      y % 64 === 0 ? 'rgba(15, 23, 42, 0.036)' : 'rgba(255, 255, 255, 0.05)';
+      y % 64 === 0 ? 'rgba(15, 23, 42, 0.04)' : 'rgba(255, 255, 255, 0.05)';
     ctx.fillRect(0, y, W, 1.5);
   }
   for (let x = 0; x < W; x += 64) {
@@ -79,37 +202,95 @@ export function createA320FuselageTexture(
     ctx.fillRect(x, 0, 1.5, H);
   }
 
-  // Deep navy metallic underbelly
-  const bellyGrad = ctx.createLinearGradient(0, 0, W * 0.19, 0);
-  bellyGrad.addColorStop(0, '#0c1b33');
-  bellyGrad.addColorStop(0.72, '#172e52');
-  bellyGrad.addColorStop(1, '#1c3a66');
-  ctx.fillStyle = bellyGrad;
-  ctx.fillRect(0, 0, W * 0.162, H);
-  ctx.fillRect(W * 0.838, 0, W * 0.162, H);
+  // Painted lower underbelly
+  ctx.fillStyle = livery.bellyColor;
+  ctx.fillRect(0, 0, W * 0.168, H);
+  ctx.fillRect(W * 0.832, 0, W * 0.168, H);
 
+  // Side livery patterns (right side centered around u=0.25, left side around u=0.75)
   const drawSideLivery = (centerU: number, isRightSide: boolean) => {
     const cx = centerU * W;
-    const stripeOffset = isRightSide ? -32 : 32;
-    const stripeX = cx + stripeOffset;
+    const sign = isRightSide ? -1 : 1;
 
-    ctx.fillStyle = '#1d4ed8';
-    ctx.fillRect(stripeX - 10, H * 0.155, 18, H * 0.74);
-    ctx.fillStyle = '#f59e0b';
-    ctx.fillRect(stripeX + (isRightSide ? -19 : 10), H * 0.155, 7, H * 0.74);
+    if (livery.pattern === 'cheatline') {
+      const stripeX = cx + (isRightSide ? -32 : 32);
+      ctx.fillStyle = livery.secondaryAccent;
+      ctx.fillRect(stripeX - 10, H * 0.145, 16, H * 0.75);
+      ctx.fillStyle = livery.accentColor;
+      ctx.fillRect(stripeX + (isRightSide ? -18 : 8), H * 0.145, 7, H * 0.75);
+    } else if (livery.pattern === 'wave') {
+      ctx.fillStyle = livery.tailColor;
+      ctx.beginPath();
+      ctx.moveTo(cx - sign * 200, H * 0.65);
+      ctx.bezierCurveTo(
+        cx - sign * 60,
+        H * 0.72,
+        cx + sign * 80,
+        H * 0.82,
+        cx + sign * 150,
+        H
+      );
+      ctx.lineTo(cx - sign * 200, H);
+      ctx.closePath();
+      ctx.fill();
 
-    ctx.fillStyle = '#0c1f3d';
+      ctx.strokeStyle = livery.accentColor;
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.moveTo(cx - sign * 185, H * 0.63);
+      ctx.bezierCurveTo(
+        cx - sign * 40,
+        H * 0.70,
+        cx + sign * 95,
+        H * 0.80,
+        cx + sign * 145,
+        H * 0.96
+      );
+      ctx.stroke();
+    } else if (livery.pattern === 'diagonal') {
+      ctx.fillStyle = livery.tailColor;
+      ctx.beginPath();
+      ctx.moveTo(cx - sign * 200, H * 0.70);
+      ctx.lineTo(cx + sign * 135, H * 0.86);
+      ctx.lineTo(cx + sign * 135, H);
+      ctx.lineTo(cx - sign * 200, H);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = livery.accentColor;
+      ctx.fillRect(cx + (isRightSide ? -26 : 16), H * 0.15, 11, H * 0.70);
+    } else if (livery.pattern === 'chevron') {
+      ctx.fillStyle = livery.accentColor;
+      ctx.beginPath();
+      ctx.moveTo(cx - sign * 185, H * 0.74);
+      ctx.lineTo(cx + sign * 75, H * 0.62);
+      ctx.lineTo(cx + sign * 125, H * 0.78);
+      ctx.lineTo(cx - sign * 185, H * 0.90);
+      ctx.closePath();
+      ctx.fill();
+    } else if (livery.pattern === 'ribbons') {
+      const rx = cx + (isRightSide ? -24 : 18);
+      ctx.fillStyle = livery.tailColor;
+      ctx.fillRect(rx, H * 0.15, 12, H * 0.78);
+      ctx.fillStyle = livery.accentColor;
+      ctx.fillRect(rx + (isRightSide ? -14 : 14), H * 0.18, 8, H * 0.75);
+      ctx.fillStyle = livery.secondaryAccent;
+      ctx.fillRect(rx + (isRightSide ? 14 : -10), H * 0.16, 6, H * 0.77);
+    }
+
+    // Standard Eurowhite / two-tone tail fairing sweep
+    ctx.fillStyle = livery.tailColor;
     ctx.beginPath();
     if (isRightSide) {
-      ctx.moveTo(cx - 185, H);
+      ctx.moveTo(cx - 190, H);
       ctx.lineTo(cx + 125, H);
-      ctx.lineTo(cx + 125, H * 0.81);
-      ctx.lineTo(cx - 65, H * 0.89);
+      ctx.lineTo(cx + 125, H * 0.825);
+      ctx.lineTo(cx - 65, H * 0.90);
     } else {
       ctx.moveTo(cx - 125, H);
-      ctx.lineTo(cx + 185, H);
-      ctx.lineTo(cx + 65, H * 0.89);
-      ctx.lineTo(cx - 125, H * 0.81);
+      ctx.lineTo(cx + 190, H);
+      ctx.lineTo(cx + 65, H * 0.90);
+      ctx.lineTo(cx - 125, H * 0.825);
     }
     ctx.closePath();
     ctx.fill();
@@ -118,75 +299,180 @@ export function createA320FuselageTexture(
   drawSideLivery(0.25, true);
   drawSideLivery(0.75, false);
 
+  // Cabin windows, doors, cargo hatches & Airline Titles
   const drawCabinSide = (centerU: number, isRightSide: boolean) => {
     const winX = (isRightSide ? 0.283 : 0.717) * W;
+    const isWide = spec.fuselageRadiusM > 2.4;
+    const isTurboprop = spec.engineType === 'turboprop';
 
-    for (let y = H * 0.215; y <= H * 0.785; y += 17) {
-      if (Math.abs(y - H * 0.195) < 22) continue;
+    // Window pitch scaled cleanly to aircraft window count
+    const yStart = H * 0.21;
+    const yEnd = H * 0.79;
+    const step = (yEnd - yStart) / Math.max(12, spec.windowCountPerSide);
+    const winW = isWide ? 14 : 16;
+    const winH = Math.min(11, step * 0.62);
+
+    for (let y = yStart; y <= yEnd; y += step) {
+      if (Math.abs(y - H * 0.19) < 22) continue;
       if (Math.abs(y - H * 0.805) < 22) continue;
-      if (y > H * 0.458 && y < H * 0.518) continue;
+      if (!isTurboprop && y > H * 0.46 && y < H * 0.515) continue;
 
       ctx.fillStyle = '#475569';
       ctx.beginPath();
-      ctx.roundRect(winX - 8, y - 5.5, 16, 11, 3.5);
+      ctx.roundRect(winX - winW / 2 - 1.5, y - winH / 2 - 1.5, winW + 3, winH + 3, 3);
       ctx.fill();
 
       ctx.fillStyle = '#0f172a';
       ctx.beginPath();
-      ctx.roundRect(winX - 6.5, y - 4.2, 13, 8.4, 2.5);
+      ctx.roundRect(winX - winW / 2, y - winH / 2, winW, winH, 2);
       ctx.fill();
 
       ctx.fillStyle = '#7dd3fc';
-      ctx.globalAlpha = 0.38;
-      ctx.fillRect(winX - 4, y - 2.5, 5, 4);
+      ctx.globalAlpha = 0.4;
+      ctx.fillRect(winX - winW / 2 + 2, y - winH / 2 + 1.5, winW * 0.36, winH * 0.45);
       ctx.globalAlpha = 1;
     }
 
-    const doorPositions = [H * 0.195, H * 0.805];
+    // Passenger Boarding Doors
+    const doorPositions = isWide
+      ? [H * 0.185, H * 0.38, H * 0.62, H * 0.815]
+      : [H * 0.19, H * 0.81];
     for (const dy of doorPositions) {
       ctx.strokeStyle = '#64748b';
-      ctx.lineWidth = 2.5;
-      ctx.strokeRect(winX - 20, dy - 16, 40, 32);
+      ctx.lineWidth = 2.4;
+      ctx.strokeRect(winX - 19, dy - 15, 38, 30);
       ctx.fillStyle = '#1e293b';
       ctx.beginPath();
-      ctx.roundRect(winX - 3, dy - 5, 11, 9, 2);
+      ctx.roundRect(winX - 3, dy - 5, 10, 8, 2);
       ctx.fill();
       ctx.strokeStyle = '#dc2626';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(winX - 18, dy - 14, 36, 28);
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(winX - 17, dy - 13, 34, 26);
     }
 
-    ctx.strokeStyle = '#dc2626';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(winX - 13, H * 0.466, 26, 15);
-    ctx.strokeRect(winX - 13, H * 0.492, 26, 15);
+    // Overwing emergency exit outlines on jets
+    if (!isTurboprop) {
+      ctx.strokeStyle = '#dc2626';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(winX - 12, H * 0.468, 24, 14);
+      ctx.strokeRect(winX - 12, H * 0.494, 24, 14);
+    }
 
     if (isRightSide) {
       const cargoX = 0.215 * W;
       ctx.strokeStyle = '#475569';
       ctx.lineWidth = 2;
-      ctx.strokeRect(cargoX - 14, H * 0.29, 28, 42);
-      ctx.strokeRect(cargoX - 14, H * 0.64, 28, 42);
+      ctx.strokeRect(cargoX - 14, H * 0.28, 28, 42);
+      ctx.strokeRect(cargoX - 14, H * 0.65, 28, 42);
     }
 
+    // Airline Branding Wordmark above forward cabin windows
+    const cleanTitle = livery.airlineName
+      .replace(/-Inspired/i, '')
+      .replace(/ Edition/i, '')
+      .toUpperCase();
     ctx.save();
-    ctx.translate(winX + (isRightSide ? 36 : -36), H * 0.31);
+    ctx.translate(winX + (isRightSide ? 38 : -38), H * 0.31);
     ctx.rotate(isRightSide ? Math.PI / 2 : -Math.PI / 2);
-    ctx.fillStyle = '#0c1f3d';
-    ctx.font = '700 28px "Barlow Condensed", sans-serif';
+    ctx.fillStyle = livery.textColor;
+    ctx.font = `700 ${cleanTitle.length > 14 ? 22 : 28}px "Barlow Condensed", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('FUN2PLAYGO', 0, 0);
+    ctx.fillText(cleanTitle, 0, 0);
     ctx.restore();
+
+    // Rear fuselage ICAO & registration code
+    ctx.save();
+    ctx.translate(winX + (isRightSide ? 14 : -14), H * 0.76);
+    ctx.rotate(isRightSide ? Math.PI / 2 : -Math.PI / 2);
+    ctx.fillStyle = livery.textColor;
+    ctx.globalAlpha = 0.8;
+    ctx.font = '600 13px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(`VT-${livery.shortCode}`, 0, 0);
+    ctx.restore();
+    ctx.globalAlpha = 1;
   };
 
   drawCabinSide(0.25, true);
   drawCabinSide(0.75, false);
 
+  // Radome nose cone ring seam
   ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
   ctx.fillRect(0, H * 0.085, W, 2.5);
 
+  // Airbus A350 signature curved dark windshield mask
+  if (spec.id === 'a350') {
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(W * 0.28, H * 0.112, W * 0.14, H * 0.036);
+    ctx.fillRect(W * 0.58, H * 0.112, W * 0.14, H * 0.036);
+  }
+
   return configureColorTexture(canvas, maxAnisotropy);
+}
+
+/**
+ * Generates crisp vertical tail stabilizer livery texture with airline crest/emblem.
+ */
+export function createTailFinTexture(
+  livery: LiveryDefinition,
+  maxAnisotropy: number,
+  highRes = true
+): THREE.CanvasTexture {
+  const size = highRes ? 512 : 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.scale(size / 512, size / 512);
+
+  // Tail base coat
+  ctx.fillStyle = livery.tailColor;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Diagonal swoosh ribbon
+  ctx.fillStyle = livery.secondaryAccent;
+  ctx.beginPath();
+  ctx.moveTo(0, 512);
+  ctx.lineTo(512, 160);
+  ctx.lineTo(512, 260);
+  ctx.lineTo(140, 512);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = livery.accentColor;
+  ctx.beginPath();
+  ctx.moveTo(0, 460);
+  ctx.lineTo(512, 110);
+  ctx.lineTo(512, 155);
+  ctx.lineTo(40, 512);
+  ctx.closePath();
+  ctx.fill();
+
+  // Centered tail emblem
+  drawTailEmblem(
+    ctx,
+    livery.emblem,
+    275,
+    250,
+    1.15,
+    livery.accentColor,
+    '#ffffff'
+  );
+
+  return configureColorTexture(canvas, maxAnisotropy);
+}
+
+export function createA320FuselageTexture(
+  maxAnisotropy: number,
+  highRes = true
+): THREE.CanvasTexture {
+  return createAircraftFuselageTexture(
+    AIRCRAFT_CATALOG.a320,
+    LIVERY_CATALOG[0],
+    maxAnisotropy,
+    highRes
+  );
 }
 
 /**
@@ -916,7 +1202,7 @@ export function applySkyPresetToMaterial(
 
 
 /**
- * Live 3D Cockpit Glass Displays (PFD + ND/ECAM) with quality-aware canvas resolution.
+ * Live 3D Cockpit Glass Displays (PFD + ND/ECAM/Engine) calibrated to the active AircraftSpec.
  */
 export class CockpitDisplayRenderer {
   public pfdCanvas: HTMLCanvasElement;
@@ -928,9 +1214,15 @@ export class CockpitDisplayRenderer {
   public ndTexture: THREE.CanvasTexture;
 
   private resolution: number;
+  private spec: AircraftSpec;
 
-  constructor(maxAnisotropy: number, resolution = 512) {
+  constructor(
+    maxAnisotropy: number,
+    resolution = 512,
+    spec: AircraftSpec = AIRCRAFT_CATALOG.a320
+  ) {
     this.resolution = resolution;
+    this.spec = spec;
     this.pfdCanvas = document.createElement('canvas');
     this.pfdCanvas.width = resolution;
     this.pfdCanvas.height = resolution;
@@ -942,6 +1234,10 @@ export class CockpitDisplayRenderer {
     this.ndCanvas.height = resolution;
     this.ndCtx = this.ndCanvas.getContext('2d')!;
     this.ndTexture = configureColorTexture(this.ndCanvas, maxAnisotropy);
+  }
+
+  public setAircraftSpec(spec: AircraftSpec): void {
+    this.spec = spec;
   }
 
   public update(t: FlightTelemetry): void {
@@ -972,15 +1268,24 @@ export class CockpitDisplayRenderer {
     ctx.font = '600 18px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     ctx.fillStyle = t.crashed ? '#ef4444' : '#38bdf8';
-    ctx.fillText(
-      t.crashed ? 'CRASHED' : t.n1Percent > 88 ? 'MAN TOGA' : t.onGround ? 'MAN IDLE' : 'THR CLB',
-      92,
-      38
-    );
+    const fmaMode = t.crashed
+      ? 'CRASHED'
+      : this.spec.engineType === 'turboprop'
+        ? t.n1Percent > 88
+          ? 'PWR TO'
+          : t.onGround
+            ? 'PWR GI'
+            : 'PWR CLB'
+        : t.n1Percent > 88
+          ? 'MAN TOGA'
+          : t.onGround
+            ? 'MAN IDLE'
+            : 'THR CLB';
+    ctx.fillText(fmaMode, 92, 38);
     ctx.fillStyle = t.stallWarning ? '#ef4444' : '#4ade80';
-    ctx.fillText(t.flightState, 256, 38);
+    ctx.fillText(`${this.spec.icaoType} · ${t.flightState}`, 256, 38);
     ctx.fillStyle = t.gearDown ? '#4ade80' : '#94a3b8';
-    ctx.fillText(t.gearDown ? 'GEAR DN' : 'GEAR UP', 420, 38);
+    ctx.fillText(t.gearDown ? 'GEAR DN' : 'GEAR UP', 432, 38);
 
     const cx = 248;
     const cy = 248;
@@ -1036,7 +1341,7 @@ export class CockpitDisplayRenderer {
     ctx.stroke();
     ctx.strokeRect(cx - 4, cy - 4, 8, 8);
 
-    // Airspeed Tape
+    // Airspeed Tape with Vmo redline & Vref bug
     ctx.fillStyle = 'rgba(30, 41, 59, 0.9)';
     ctx.fillRect(14, 92, 86, 300);
     ctx.strokeStyle = '#64748b';
@@ -1053,9 +1358,14 @@ export class CockpitDisplayRenderer {
     for (let s = baseSpd - 60; s <= baseSpd + 60; s += 10) {
       if (s < 0) continue;
       const y = 242 - (s - t.airspeedKts) * 3.0;
+      ctx.fillStyle = s > this.spec.vMaxKts ? '#ef4444' : '#e2e8f0';
       ctx.fillRect(86, y, 12, 2);
       if (s % 20 === 0) ctx.fillText(`${s}`, 80, y + 6);
     }
+    // Vref Cyan Bug
+    const vRefY = 242 - (this.spec.vRefKts - t.airspeedKts) * 3.0;
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(84, vRefY - 3, 16, 6);
     ctx.restore();
 
     ctx.fillStyle = '#0f172a';
@@ -1063,7 +1373,7 @@ export class CockpitDisplayRenderer {
     ctx.strokeStyle = '#facc15';
     ctx.lineWidth = 2;
     ctx.strokeRect(10, 224, 92, 36);
-    ctx.fillStyle = '#4ade80';
+    ctx.fillStyle = t.overspeedWarning ? '#ef4444' : '#4ade80';
     ctx.font = '700 22px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     ctx.fillText(`${t.airspeedKts}`, 56, 249);
@@ -1226,8 +1536,9 @@ export class CockpitDisplayRenderer {
       ctx.fillText(`${label} · ${egt}°C`, ex, 492);
     };
 
-    drawEngineArc(105, 'ENG1 N1', t.n1Percent, t.egtCelsius);
-    drawEngineArc(250, 'ENG2 N1', t.n1Percent, t.egtCelsius);
+    const engMetric = this.spec.engineType === 'turboprop' ? 'TRQ' : 'N1';
+    drawEngineArc(105, `ENG1 ${engMetric}`, t.n1Percent, t.egtCelsius);
+    drawEngineArc(250, `ENG2 ${engMetric}`, t.n1Percent, t.egtCelsius);
 
     ctx.textAlign = 'left';
     ctx.font = '600 16px "JetBrains Mono", monospace';

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
+import { AIRCRAFT_CATALOG } from './aircraftCatalog';
 import {
-  AIRBUS_A320_SPEC,
+  AircraftSpec,
   CrashReason,
   DELHI_AIRPORT,
   FlightControlsInput,
@@ -23,16 +24,9 @@ export const WATER_SURFACE_Y = -0.35;
 
 const GRAVITY = 9.80665;
 const AIR_DENSITY_SEA = 1.225;
-const WING_AREA = 122.6;
-const MASS_KG = 64000;
-const MAX_THRUST_N = AIRBUS_A320_SPEC.maxThrustKn * 1000;
 const MS_TO_KTS = 1.943844;
 const M_TO_FT = 3.28084;
 const MPS_TO_FPM = 196.8504;
-
-const FLAP_CL_BOOST = [0.0, 0.28, 0.52, 0.78, 1.02];
-const FLAP_CD_PENALTY = [0.0, 0.014, 0.032, 0.056, 0.088];
-const FLAP_ANGLES = [0, 10, 15, 22, 40];
 
 const CRASH_LABELS: Record<CrashReason, string> = {
   TERRAIN_IMPACT: 'Terrain Impact',
@@ -49,6 +43,7 @@ const _right = new THREE.Vector3();
 const _up = new THREE.Vector3();
 const _worldVel = new THREE.Vector3();
 const _airVel = new THREE.Vector3();
+const _airNorm = new THREE.Vector3();
 const _windVec = new THREE.Vector3();
 const _localVel = new THREE.Vector3();
 const _liftDir = new THREE.Vector3();
@@ -62,6 +57,8 @@ const _axisY = new THREE.Vector3(0, 1, 0);
 const _axisZ = new THREE.Vector3(0, 0, 1);
 
 export class FlightPhysicsEngine {
+  private spec: AircraftSpec;
+
   public position = new THREE.Vector3(0, GEAR_HEIGHT_M, RUNWAY_HALF_LEN - 150);
   public velocity = new THREE.Vector3(0, 0, 0);
   public quaternion = new THREE.Quaternion();
@@ -84,9 +81,25 @@ export class FlightPhysicsEngine {
 
   public telemetry: FlightTelemetry;
 
-  constructor(preset: SpawnPreset = 'runway28') {
+  constructor(
+    preset: SpawnPreset = 'runway28',
+    spec: AircraftSpec = AIRCRAFT_CATALOG.a320
+  ) {
+    this.spec = spec;
+    this.fuelRemainingKg = spec.defaultFuelKg;
     this.telemetry = this.createInitialTelemetry();
     this.reset(preset);
+  }
+
+  public getAircraftSpec(): AircraftSpec {
+    return this.spec;
+  }
+
+  public setAircraftSpec(spec: AircraftSpec, preset?: SpawnPreset): void {
+    this.spec = spec;
+    if (preset) {
+      this.reset(preset);
+    }
   }
 
   public setObstacles(obstacles: ObstacleBox[]): void {
@@ -95,8 +108,12 @@ export class FlightPhysicsEngine {
 
   private createInitialTelemetry(): FlightTelemetry {
     return {
+      aircraftId: this.spec.id,
+      aircraftName: this.spec.name,
+      icaoType: this.spec.icaoType,
+      engineType: this.spec.engineType,
       x: 0,
-      y: GEAR_HEIGHT_M,
+      y: this.spec.gearHeightM,
       z: RUNWAY_HALF_LEN - 150,
       pitchDeg: 0,
       rollDeg: 0,
@@ -112,10 +129,10 @@ export class FlightPhysicsEngine {
       throttlePercent: 0,
       n1Percent: 21,
       egtCelsius: 410,
-      fuelFlowKgHr: 780,
-      fuelRemainingKg: 14200,
+      fuelFlowKgHr: Math.round(this.spec.maxFuelFlowKgHr * 0.25),
+      fuelRemainingKg: this.spec.defaultFuelKg,
       flaps: 1,
-      flapsAngleDeg: 10,
+      flapsAngleDeg: this.spec.flapAngles[1],
       gearDown: true,
       gearPosition: 1,
       brakesActive: false,
@@ -140,13 +157,15 @@ export class FlightPhysicsEngine {
     this.quaternion.identity();
     this.lastTouchdownFpm = null;
     this.lastTouchdownRating = null;
-    this.fuelRemainingKg = 14200;
+    this.fuelRemainingKg = this.spec.defaultFuelKg;
     this.integrityPct = 100;
     this.crashed = false;
     this.crashReason = null;
 
+    const gearH = this.spec.gearHeightM;
+
     if (preset === 'runway28') {
-      this.position.set(0, GEAR_HEIGHT_M, RUNWAY_HALF_LEN - 150);
+      this.position.set(0, gearH, RUNWAY_HALF_LEN - 150);
       this.velocity.set(0, 0, 0);
       this.n1Ratio = 0.22;
       this.gearPosition = 1.0;
@@ -157,9 +176,9 @@ export class FlightPhysicsEngine {
       const zStart = RUNWAY_HALF_LEN + distFromThresholdM;
       const altM =
         Math.tan(THREE.MathUtils.degToRad(3.0)) * (distFromThresholdM + 320) +
-        GEAR_HEIGHT_M;
+        gearH;
       this.position.set(0, altM, zStart);
-      const approachSpeedMs = 140 / MS_TO_KTS;
+      const approachSpeedMs = (this.spec.vRefKts + 8) / MS_TO_KTS;
       this.velocity.set(
         0,
         -approachSpeedMs * Math.sin(THREE.MathUtils.degToRad(3.0)),
@@ -189,7 +208,6 @@ export class FlightPhysicsEngine {
     this.integrityPct = 0;
     this.n1Ratio = 0.0;
     this.angularVelocity.set(0, 0, 0);
-    // Stop penetration immediately; allow slight resting settle
     if (groundClampY !== undefined && this.position.y < groundClampY) {
       this.position.y = groundClampY;
     }
@@ -198,19 +216,16 @@ export class FlightPhysicsEngine {
   }
 
   public isPointInWater(x: number, z: number): boolean {
-    // Winding river channel east of airport
     const riverCenter =
       1650 + Math.sin(z * 0.00045) * 280 + Math.cos(z * 0.0009) * 110;
     return Math.abs(x - riverCenter) < 260;
   }
 
   public getTerrainHeightAt(x: number, z: number): number {
-    // River depression
     if (this.isPointInWater(x, z)) {
       return WATER_SURFACE_Y;
     }
 
-    // Flat airport plateau around VIDP (within 4.2km radius, excluding river)
     const dist = Math.hypot(x, z);
     if (dist < 4200) return 0;
 
@@ -244,23 +259,35 @@ export class FlightPhysicsEngine {
     const dt = Math.min(Math.max(dtRaw, 0.001), 0.04);
     this.turbulenceTime += dt;
 
-    // If crashed, decelerate wreckage cleanly on surface and stop flight controls
+    const spec = this.spec;
+    const massKg = spec.operatingMassKg;
+    const wingArea = spec.wingAreaM2;
+    const maxThrustN = spec.maxThrustKn * 1000;
+    const gearHeightM = spec.gearHeightM;
+    const bellyClearanceM = spec.bellyClearanceM;
+
     if (this.crashed) {
       this.velocity.x *= Math.exp(-3.2 * dt);
       this.velocity.z *= Math.exp(-3.2 * dt);
       this.velocity.y = 0;
       this.position.addScaledVector(this.velocity, dt);
       const groundY = this.getTerrainHeightAt(this.position.x, this.position.z);
-      if (this.position.y < groundY + BELLY_CLEARANCE_M) {
-        this.position.y = groundY + BELLY_CLEARANCE_M;
+      if (this.position.y < groundY + bellyClearanceM) {
+        this.position.y = groundY + bellyClearanceM;
       }
       this.n1Ratio = Math.max(0, this.n1Ratio - 0.5 * dt);
       return this.updateTelemetry(0, controls, 0, this.velocity.length(), 0);
     }
 
-    // 1. Spool twin turbofan N1 toward throttle command
+    // 1. Engine Spool (Turboprops respond faster at low speeds; large high-bypass turbofans spool deeper)
     const targetN1 = 0.21 + THREE.MathUtils.clamp(controls.throttle, 0, 1) * 0.79;
-    const spoolRate = targetN1 > this.n1Ratio ? 0.55 : 0.65;
+    const baseSpool =
+      spec.engineType === 'turboprop'
+        ? 0.95
+        : spec.mtowKg > 200000
+          ? 0.42
+          : 0.58;
+    const spoolRate = targetN1 > this.n1Ratio ? baseSpool : baseSpool * 1.15;
     this.n1Ratio = THREE.MathUtils.lerp(
       this.n1Ratio,
       targetN1,
@@ -269,7 +296,7 @@ export class FlightPhysicsEngine {
 
     // 2. Actuate landing gear & flaps smoothly
     const targetGear = controls.gearDown ? 1.0 : 0.0;
-    const gearRate = 0.16;
+    const gearRate = spec.mtowKg > 200000 ? 0.13 : 0.17;
     if (Math.abs(this.gearPosition - targetGear) > 0.001) {
       const dir = Math.sign(targetGear - this.gearPosition);
       this.gearPosition = THREE.MathUtils.clamp(
@@ -292,15 +319,16 @@ export class FlightPhysicsEngine {
     _right.set(1, 0, 0).applyQuaternion(this.quaternion).normalize();
     _up.set(0, 1, 0).applyQuaternion(this.quaternion).normalize();
 
-    // 4. Wind & turbulence
+    // 4. Wind & turbulence (lighter regional aircraft feel slightly more gust response)
+    const turbScale = spec.mtowKg < 40000 ? 1.35 : spec.mtowKg > 200000 ? 0.72 : 1.0;
     const windMs = windKnots / MS_TO_KTS;
     _windVec.set(-windMs * 0.42, 0, windMs * 0.91);
-    if (turbulenceLevel > 0.01 && this.position.y > GEAR_HEIGHT_M + 3) {
+    if (turbulenceLevel > 0.01 && this.position.y > gearHeightM + 3) {
       const gust =
         Math.sin(this.turbulenceTime * 1.7) * 0.6 +
         Math.sin(this.turbulenceTime * 4.1) * 0.4;
-      _windVec.x += gust * turbulenceLevel * 4.2;
-      _windVec.y += Math.cos(this.turbulenceTime * 2.7) * turbulenceLevel * 2.1;
+      _windVec.x += gust * turbulenceLevel * 4.2 * turbScale;
+      _windVec.y += Math.cos(this.turbulenceTime * 2.7) * turbulenceLevel * 2.1 * turbScale;
     }
 
     _worldVel.copy(this.velocity);
@@ -321,79 +349,84 @@ export class FlightPhysicsEngine {
         : 0;
 
     // 5. ISA atmospheric density
-    const altM = Math.max(0, this.position.y - GEAR_HEIGHT_M);
+    const altM = Math.max(0, this.position.y - gearHeightM);
     const rho = AIR_DENSITY_SEA * Math.exp(-altM / 8500);
     const dynamicPressure = 0.5 * rho * speedMs * speedMs;
 
-    // 6. Aerodynamic Lift & Drag
+    // 6. Aerodynamic Lift, Drag & Engine Thrust Profile
     const flapIdx = Math.min(3, Math.floor(this.flapsRatio));
     const flapFrac = this.flapsRatio - flapIdx;
     const flapCl = THREE.MathUtils.lerp(
-      FLAP_CL_BOOST[flapIdx],
-      FLAP_CL_BOOST[flapIdx + 1],
+      spec.flapClBoost[flapIdx],
+      spec.flapClBoost[flapIdx + 1],
       flapFrac
     );
     const flapCd = THREE.MathUtils.lerp(
-      FLAP_CD_PENALTY[flapIdx],
-      FLAP_CD_PENALTY[flapIdx + 1],
+      spec.flapCdPenalty[flapIdx],
+      spec.flapCdPenalty[flapIdx + 1],
       flapFrac
     );
 
     const aoaDeg = THREE.MathUtils.radToDeg(aoaRad);
-    let cl = 0.14 + flapCl * 0.85 + 5.0 * aoaRad;
+    let cl = spec.clBase + flapCl * 0.85 + spec.clSlope * aoaRad;
     if (aoaDeg > 15.5) {
       cl -= (aoaDeg - 15.5) * 0.115;
     }
-    cl = THREE.MathUtils.clamp(cl, -0.8, 2.35);
+    cl = THREE.MathUtils.clamp(cl, -0.8, spec.clMax);
 
     const terrainUnderY = this.getTerrainHeightAt(this.position.x, this.position.z);
-    const aglM = Math.max(0, this.position.y - GEAR_HEIGHT_M - terrainUnderY);
-    const groundEffect = aglM < 18 ? 1 + 0.18 * (1 - aglM / 18) : 1.0;
+    const aglM = Math.max(0, this.position.y - gearHeightM - terrainUnderY);
+    const groundEffect = aglM < 20 ? 1 + 0.18 * (1 - aglM / 20) : 1.0;
 
-    const liftN = dynamicPressure * WING_AREA * cl * groundEffect;
-    const cd0 = 0.021 + flapCd + this.gearPosition * 0.025;
-    const inducedCd = (cl * cl) / (Math.PI * 9.4 * 0.82 * groundEffect);
-    const dragN = dynamicPressure * WING_AREA * (cd0 + inducedCd);
+    const liftN = dynamicPressure * wingArea * cl * groundEffect;
+    const cd0 = spec.cd0 + flapCd + this.gearPosition * 0.025;
+    const inducedCd = (cl * cl) / (Math.PI * spec.aspectRatio * 0.82 * groundEffect);
+    const dragN = dynamicPressure * wingArea * (cd0 + inducedCd);
 
     const thrustFactor = Math.pow((this.n1Ratio - 0.15) / 0.85, 1.42);
+    // Turboprops generate strong low-speed thrust but taper at high airspeed
+    const propLapse =
+      spec.engineType === 'turboprop'
+        ? THREE.MathUtils.clamp(1.18 - speedMs / 225, 0.35, 1.18)
+        : 1.0;
     const thrustN =
-      MAX_THRUST_N *
+      maxThrustN *
       THREE.MathUtils.clamp(thrustFactor, 0.015, 1.05) *
-      (rho / AIR_DENSITY_SEA);
+      (rho / AIR_DENSITY_SEA) *
+      propLapse;
 
     // 7. Ground clearance height based on landing gear extension
     const gearEffectiveHeight =
-      BELLY_CLEARANCE_M + this.gearPosition * (GEAR_HEIGHT_M - BELLY_CLEARANCE_M);
+      bellyClearanceM + this.gearPosition * (gearHeightM - bellyClearanceM);
     const minCenterY = terrainUnderY + gearEffectiveHeight;
     const onGround = this.position.y <= minCenterY + 0.02 && this.velocity.y <= 1.4;
 
     // 8. Force accumulation
-    _totalForce.set(0, -MASS_KG * GRAVITY, 0);
+    _totalForce.set(0, -massKg * GRAVITY, 0);
     _totalForce.addScaledVector(_forward, thrustN);
 
     if (speedMs > 1.0) {
       _dragDir.copy(_airVel).normalize().negate();
       _totalForce.addScaledVector(_dragDir, dragN);
 
-      // Lift acts perpendicular to airflow in aircraft's up-plane (prevents forward acceleration glitch on dive)
       _liftDir.copy(_up);
       if (speedMs > 12) {
-        const airNorm = _airVel.clone().normalize();
-        const proj = _liftDir.dot(airNorm);
-        _liftDir.addScaledVector(airNorm, -proj).normalize();
+        _airNorm.copy(_airVel).normalize();
+        const proj = _liftDir.dot(_airNorm);
+        _liftDir.addScaledVector(_airNorm, -proj).normalize();
       }
       _totalForce.addScaledVector(_liftDir, liftN);
 
-      const sideForceN = -dynamicPressure * WING_AREA * 1.05 * sideslipRad;
+      const sideForceN = -dynamicPressure * wingArea * 1.05 * sideslipRad;
       _totalForce.addScaledVector(_right, sideForceN);
     }
 
-    // 8. Ground friction & rolling resistance when on surface
+    // Ground friction & rolling resistance when on surface
     const onPaved = this.isOnPavedAirportSurface(this.position.x, this.position.z);
     if (onGround) {
       const baseRollingMu = onPaved ? 0.018 : 0.095;
       const brakeMu = controls.brakes ? 0.36 : 0.0;
-      const normalForceN = Math.max(0, MASS_KG * GRAVITY - liftN);
+      const normalForceN = Math.max(0, massKg * GRAVITY - liftN);
 
       const groundSpeed = Math.hypot(this.velocity.x, this.velocity.z);
       if (groundSpeed > 0.05) {
@@ -406,23 +439,28 @@ export class FlightPhysicsEngine {
       }
 
       const lateralSpeed = this.velocity.dot(_right);
-      _totalForce.addScaledVector(_right, -lateralSpeed * MASS_KG * 5.2);
+      _totalForce.addScaledVector(_right, -lateralSpeed * massKg * 5.2);
       if (_totalForce.y < 0) _totalForce.y = 0;
     }
 
-    // Integrate linear motion (Symplectic Euler)
-    this.velocity.x += (_totalForce.x / MASS_KG) * dt;
-    this.velocity.y += (_totalForce.y / MASS_KG) * dt;
-    this.velocity.z += (_totalForce.z / MASS_KG) * dt;
+    // Symplectic Euler linear integration
+    this.velocity.x += (_totalForce.x / massKg) * dt;
+    this.velocity.y += (_totalForce.y / massKg) * dt;
+    this.velocity.z += (_totalForce.z / massKg) * dt;
 
-    if (onGround && controls.brakes && this.velocity.length() < 0.4 && thrustN < 25000) {
+    if (
+      onGround &&
+      controls.brakes &&
+      this.velocity.length() < 0.4 &&
+      thrustN < massKg * GRAVITY * 0.05
+    ) {
       this.velocity.set(0, 0, 0);
     }
 
     const preImpactVy = this.velocity.y;
     this.position.addScaledVector(this.velocity, dt);
 
-    // 9. Ground Contact, Collision & Touchdown Evaluation (using post-step position & pre-clamp Vy)
+    // 9. Ground Contact, Collision & Touchdown Evaluation
     const postTerrainY = this.getTerrainHeightAt(this.position.x, this.position.z);
     const postMinCenterY = postTerrainY + gearEffectiveHeight;
 
@@ -437,14 +475,13 @@ export class FlightPhysicsEngine {
       const horizKts = Math.hypot(this.velocity.x, this.velocity.z) * MS_TO_KTS;
 
       if (inWater) {
-        this.triggerCrash('WATER_IMPACT', WATER_SURFACE_Y + BELLY_CLEARANCE_M);
+        this.triggerCrash('WATER_IMPACT', WATER_SURFACE_Y + bellyClearanceM);
         return this.updateTelemetry(0, controls, aoaDeg, speedMs, 0);
       }
 
-      // Fresh impact from air -> check crash vs controlled landing
       if (!this.wasOnGround) {
         if (this.gearPosition < 0.72) {
-          this.triggerCrash('GEAR_UP_IMPACT', postTerrainY + BELLY_CLEARANCE_M);
+          this.triggerCrash('GEAR_UP_IMPACT', postTerrainY + bellyClearanceM);
           return this.updateTelemetry(0, controls, aoaDeg, speedMs, 0);
         }
         if (sinkRateFpm > 1180) {
@@ -460,7 +497,6 @@ export class FlightPhysicsEngine {
           return this.updateTelemetry(0, controls, aoaDeg, speedMs, 0);
         }
 
-        // Controlled landing! Evaluate touchdown smoothness and structural integrity
         if (preImpactVy < -0.05) {
           const tdFpm = Math.round(Math.abs(preImpactVy) * MPS_TO_FPM);
           this.lastTouchdownFpm = tdFpm;
@@ -474,7 +510,6 @@ export class FlightPhysicsEngine {
           }
         }
       } else {
-        // Already rolling on ground: check rough off-runway collision at high speed or steep hills
         if (postTerrainY > 8 && horizKts > 40) {
           this.triggerCrash('TERRAIN_IMPACT', postMinCenterY);
           return this.updateTelemetry(0, controls, aoaDeg, speedMs, 0);
@@ -491,15 +526,15 @@ export class FlightPhysicsEngine {
         this.velocity.y <= 1.4;
     }
 
-    // 10. Airport Building & Structure Collision Check (AABB against aircraft fuselage/wingspan sphere)
-    const acRadius = 11.5;
+    // 10. Airport Building & Structure Collision Check
+    const acRadius = spec.collisionRadiusM;
     for (let i = 0; i < this.obstacles.length; i++) {
       const b = this.obstacles[i];
       if (
         this.position.x + acRadius > b.minX &&
         this.position.x - acRadius < b.maxX &&
-        this.position.y + 3.2 > b.minY &&
-        this.position.y - 2.4 < b.maxY &&
+        this.position.y + gearHeightM > b.minY &&
+        this.position.y - bellyClearanceM * 1.2 < b.maxY &&
         this.position.z + acRadius > b.minZ &&
         this.position.z - acRadius < b.maxZ
       ) {
@@ -508,17 +543,19 @@ export class FlightPhysicsEngine {
       }
     }
 
-    // 11. Rotational Aerodynamics (Smooth, Coherent Pitch/Roll/Yaw)
-    const controlAuth = THREE.MathUtils.clamp(forwardSpeedMs / 52, 0.06, 1.15);
+    // 11. Rotational Aerodynamics scaled by Aircraft Handling Authorities
+    const refControlSpeedMs = Math.max(34, (spec.vRotateKts * 0.72) / MS_TO_KTS);
+    const controlAuth = THREE.MathUtils.clamp(forwardSpeedMs / refControlSpeedMs, 0.06, 1.15);
+
     if (onGround) {
       _euler.setFromQuaternion(this.quaternion, 'YXZ');
       const steerFactor = THREE.MathUtils.clamp(forwardSpeedMs / 10, 0.08, 1.0);
       const noseSteerRate =
-        (controls.yaw * 0.46 + controls.roll * 0.14) * steerFactor;
+        (controls.yaw * 0.46 * spec.yawAuthority + controls.roll * 0.14) * steerFactor;
       _euler.y -= noseSteerRate * dt;
       _euler.z = THREE.MathUtils.lerp(_euler.z, 0, 1 - Math.exp(-10 * dt));
 
-      const rotateSpeedMs = 92 / MS_TO_KTS;
+      const rotateSpeedMs = (spec.vRotateKts * 0.68) / MS_TO_KTS;
       if (forwardSpeedMs > rotateSpeedMs && controls.pitch > 0.04) {
         const targetGroundPitch = THREE.MathUtils.degToRad(
           Math.min(13.5, controls.pitch * 13.5)
@@ -526,7 +563,7 @@ export class FlightPhysicsEngine {
         _euler.x = THREE.MathUtils.lerp(
           _euler.x,
           targetGroundPitch,
-          1 - Math.exp(-2.4 * dt)
+          1 - Math.exp(-2.4 * spec.pitchAuthority * dt)
         );
       } else {
         _euler.x = THREE.MathUtils.lerp(_euler.x, 0, 1 - Math.exp(-7.5 * dt));
@@ -534,15 +571,14 @@ export class FlightPhysicsEngine {
       this.quaternion.setFromEuler(_euler);
       this.angularVelocity.set(0, 0, 0);
     } else {
-      const targetPitchRate = controls.pitch * 0.36 * controlAuth;
-      const targetRollRate = -controls.roll * 0.62 * controlAuth;
-      const targetYawRate = -controls.yaw * 0.28 * controlAuth;
+      const targetPitchRate = controls.pitch * 0.36 * spec.pitchAuthority * controlAuth;
+      const targetRollRate = -controls.roll * 0.62 * spec.rollAuthority * controlAuth;
+      const targetYawRate = -controls.yaw * 0.28 * spec.yawAuthority * controlAuth;
 
       _euler.setFromQuaternion(this.quaternion, 'YXZ');
       const bankDeg = THREE.MathUtils.radToDeg(_euler.z);
       const pitchDegAir = THREE.MathUtils.radToDeg(_euler.x);
 
-      // Bank protection: smoothly limit commercial airliner bank to +/- 55 deg
       let rollAssist = targetRollRate;
       if (Math.abs(bankDeg) > 48 && Math.sign(-controls.roll) === Math.sign(bankDeg)) {
         rollAssist *= THREE.MathUtils.clamp((58 - Math.abs(bankDeg)) / 10, 0, 1);
@@ -552,7 +588,6 @@ export class FlightPhysicsEngine {
           THREE.MathUtils.degToRad(Math.sign(bankDeg) * 33 - bankDeg) * 0.65;
       }
 
-      // Pitch attitude & AoA envelope damping
       let pitchAssist = targetPitchRate;
       if (pitchDegAir > 24 && controls.pitch > 0) {
         pitchAssist *= THREE.MathUtils.clamp((30 - pitchDegAir) / 6, 0, 1);
@@ -560,7 +595,6 @@ export class FlightPhysicsEngine {
         pitchAssist *= THREE.MathUtils.clamp((28 + pitchDegAir) / 6, 0, 1);
       }
 
-      // Coordinated turn yaw proportional to bank
       const coordYaw =
         Math.sin(_euler.z) *
         0.16 *
@@ -594,7 +628,8 @@ export class FlightPhysicsEngine {
     }
 
     // 12. Fuel burn & Telemetry
-    const fuelFlowKgHr = 750 + Math.pow(this.n1Ratio, 2.1) * 2450;
+    const fuelFlowKgHr =
+      spec.maxFuelFlowKgHr * (0.28 + Math.pow(this.n1Ratio, 2.1) * 0.92);
     this.fuelRemainingKg = Math.max(
       0,
       this.fuelRemainingKg - (fuelFlowKgHr / 3600) * dt
@@ -602,7 +637,7 @@ export class FlightPhysicsEngine {
 
     const loadFactorG = onGround
       ? 1.0
-      : THREE.MathUtils.clamp(liftN / (MASS_KG * GRAVITY), -0.5, 3.2);
+      : THREE.MathUtils.clamp(liftN / (massKg * GRAVITY), -0.5, 3.2);
     return this.updateTelemetry(
       loadFactorG,
       controls,
@@ -644,6 +679,8 @@ export class FlightPhysicsEngine {
     airSpeedMs = 0,
     fuelFlowKgHr = 780
   ): FlightTelemetry {
+    const spec = this.spec;
+    const gearHeightM = spec.gearHeightM;
     _euler.setFromQuaternion(this.quaternion, 'YXZ');
 
     const pitchDeg = THREE.MathUtils.radToDeg(_euler.x);
@@ -653,8 +690,8 @@ export class FlightPhysicsEngine {
     headingDeg = ((headingDeg % 360) + 360) % 360;
 
     const terrainUnderY = this.getTerrainHeightAt(this.position.x, this.position.z);
-    const mslM = Math.max(0, this.position.y - GEAR_HEIGHT_M);
-    const aglM = Math.max(0, this.position.y - GEAR_HEIGHT_M - terrainUnderY);
+    const mslM = Math.max(0, this.position.y - gearHeightM);
+    const aglM = Math.max(0, this.position.y - gearHeightM - terrainUnderY);
     const aglFt = Math.round(aglM * M_TO_FT);
     const altitudeFt = Math.round(DELHI_AIRPORT.elevationFt + mslM * M_TO_FT);
 
@@ -675,16 +712,16 @@ export class FlightPhysicsEngine {
       dz > 30 ? THREE.MathUtils.radToDeg(Math.atan2(mslM, dz)) : idealAngleDeg;
     const glideslopeDeviationDeg = Number((actualAngleDeg - idealAngleDeg).toFixed(2));
 
-    const stallKts = 114 - this.flapsRatio * 6;
+    const stallKts = spec.vStallCleanKts - this.flapsRatio * 5.5;
     const stallWarning =
       !this.crashed &&
       aglFt > 25 &&
       (aoaDeg > 14.5 || (airspeedKts < stallKts && airspeedKts > 20));
-    const overspeedWarning = !this.crashed && airspeedKts > AIRBUS_A320_SPEC.vMaxKts;
+    const overspeedWarning = !this.crashed && airspeedKts > spec.vMaxKts;
 
     const flapIdx = Math.min(4, Math.round(this.flapsRatio));
     const onGround =
-      this.position.y <= terrainUnderY + GEAR_HEIGHT_M + 0.14 &&
+      this.position.y <= terrainUnderY + gearHeightM + 0.14 &&
       this.velocity.y < 1.4;
     const onRunway =
       onGround &&
@@ -702,6 +739,10 @@ export class FlightPhysicsEngine {
     );
 
     this.telemetry = {
+      aircraftId: spec.id,
+      aircraftName: spec.name,
+      icaoType: spec.icaoType,
+      engineType: spec.engineType,
       x: this.position.x,
       y: this.position.y,
       z: this.position.z,
@@ -718,11 +759,13 @@ export class FlightPhysicsEngine {
       gForce: Number(gForce.toFixed(2)),
       throttlePercent: Math.round(controls.throttle * 100),
       n1Percent: Math.round(this.n1Ratio * 100),
-      egtCelsius: Math.round(this.crashed ? 180 : 390 + this.n1Ratio * 520),
+      egtCelsius: Math.round(
+        this.crashed ? 180 : (spec.engineType === 'turboprop' ? 320 : 390) + this.n1Ratio * 520
+      ),
       fuelFlowKgHr: Math.round(fuelFlowKgHr),
       fuelRemainingKg: Math.round(this.fuelRemainingKg),
       flaps: controls.flaps,
-      flapsAngleDeg: FLAP_ANGLES[flapIdx],
+      flapsAngleDeg: spec.flapAngles[flapIdx],
       gearDown: controls.gearDown,
       gearPosition: this.gearPosition,
       brakesActive: controls.brakes,

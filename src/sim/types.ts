@@ -10,11 +10,66 @@ export type FlapSetting = 0 | 1 | 2 | 3 | 4; // 0: UP, 1: 1+F, 2: 2, 3: 3, 4: FU
 
 export type SpawnPreset = 'runway28' | 'approach28';
 
-export type SimScreen = 'home' | 'flight';
+export type SimScreen = 'home' | 'hangar' | 'flight';
 
 export type GraphicsQuality = 'low' | 'medium' | 'high' | 'adaptive';
 
 export type TimeOfDay = 'morning' | 'midday' | 'golden' | 'dusk';
+
+export type AircraftId = 'a320' | 'b737' | 'a350' | 'b777' | 'atr72';
+
+export type CockpitFamily = 'airbus' | 'airbus-wide' | 'boeing' | 'boeing-wide' | 'atr';
+
+export type EngineType = 'turbofan' | 'turboprop';
+
+export type LiveryPattern =
+  | 'cheatline'
+  | 'wave'
+  | 'diagonal'
+  | 'chevron'
+  | 'two-tone'
+  | 'ribbons';
+
+export type LiveryEmblem =
+  | 'wings'
+  | 'sunburst'
+  | 'crest'
+  | 'compass'
+  | 'tulip'
+  | 'star';
+
+export interface CustomLiveryConfig {
+  airlineName: string;
+  fuselageColor: string;
+  bellyColor: string;
+  tailColor: string;
+  accentColor: string;
+  pattern: LiveryPattern;
+  emblem: LiveryEmblem;
+}
+
+export interface LiveryScheme {
+  schemeId: string;
+  airlineName: string;
+  shortCode: string;
+  region: 'India' | 'Middle East' | 'Asia-Pacific' | 'Europe' | 'Americas' | 'House';
+  tagline: string;
+  fuselageColor: string;
+  bellyColor: string;
+  tailColor: string;
+  accentColor: string;
+  secondaryAccent: string;
+  engineColor: string;
+  textColor: string;
+  pattern: LiveryPattern;
+  emblem: LiveryEmblem;
+}
+
+export interface LiveryDefinition extends LiveryScheme {
+  id: string; // e.g. "a320__indigo-inspired"
+  aircraftId: AircraftId;
+  isDefault?: boolean;
+}
 
 export type FlightPhaseState =
   | 'PARKED'
@@ -58,6 +113,11 @@ export interface SimSettings {
   graphicsQuality: GraphicsQuality;
   timeOfDay: TimeOfDay;
   useGoogleSatellite: boolean;
+  // Phase 2 saved preferences
+  selectedAircraftId: AircraftId;
+  selectedLiveryId: string;
+  customLivery: CustomLiveryConfig;
+  preferredCameraMode: CameraMode;
 }
 
 export interface FlightControlsInput {
@@ -71,6 +131,11 @@ export interface FlightControlsInput {
 }
 
 export interface FlightTelemetry {
+  // Aircraft identity
+  aircraftId: AircraftId;
+  aircraftName: string;
+  icaoType: string;
+  engineType: EngineType;
   // Position in world meters (Y = altitude above airport datum, runway at Y = 0)
   x: number;
   y: number;
@@ -139,32 +204,69 @@ export const DELHI_AIRPORT: AirportInfo = {
   runwayWidthM: 60,
 };
 
+export interface AircraftCameraOffsets {
+  cockpitPos: [number, number, number];
+  wingPos: [number, number, number];
+  wingLookOffset: [number, number, number];
+  chaseDistance: number;
+  chaseHeight: number;
+  externalDistance: number;
+  externalMinDist: number;
+  externalMaxDist: number;
+  hangarDistance: number;
+  hangarHeight: number;
+}
+
 export interface AircraftSpec {
-  id: string;
+  id: AircraftId;
   name: string;
   manufacturer: string;
   icaoType: string;
+  category: string;
+  description: string;
+  cockpitFamily: CockpitFamily;
+  engineType: EngineType;
+  engineCount: number;
+  engineModel: string;
+  passengerCapacity: number;
+  rangeNm: number;
   lengthM: number;
   wingspanM: number;
+  fuselageRadiusM: number;
   mtowKg: number;
+  operatingMassKg: number;
+  wingAreaM2: number;
+  aspectRatio: number;
   maxThrustKn: number;
+  fuelCapacityKg: number;
+  defaultFuelKg: number;
   cruiseKts: number;
   vRotateKts: number;
   vRefKts: number;
+  vStallCleanKts: number;
   vMaxKts: number;
+  gearHeightM: number;
+  bellyClearanceM: number;
+  collisionRadiusM: number;
+  // Aerodynamic & control tuning
+  clBase: number;
+  clSlope: number;
+  clMax: number;
+  cd0: number;
+  pitchAuthority: number;
+  rollAuthority: number;
+  yawAuthority: number;
+  maxFuelFlowKgHr: number;
+  flapAngles: [number, number, number, number, number];
+  flapClBoost: [number, number, number, number, number];
+  flapCdPenalty: [number, number, number, number, number];
+  // Visual geometry parameters
+  wingtipStyle: 'sharklet' | 'scimitar' | 'blended' | 'raked' | 'tapered';
+  highWing: boolean;
+  tTail: boolean;
+  mainGearWheelsPerBogie: 2 | 4 | 6;
+  windowCountPerSide: number;
+  cameras: AircraftCameraOffsets;
 }
 
-export const AIRBUS_A320_SPEC: AircraftSpec = {
-  id: 'a320',
-  name: 'Airbus A320-200',
-  manufacturer: 'Airbus',
-  icaoType: 'A320',
-  lengthM: 37.57,
-  wingspanM: 35.8,
-  mtowKg: 78000,
-  maxThrustKn: 240,
-  cruiseKts: 447,
-  vRotateKts: 138,
-  vRefKts: 132,
-  vMaxKts: 350,
-};
+export const AIRBUS_A320_ID: AircraftId = 'a320';

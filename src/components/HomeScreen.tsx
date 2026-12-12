@@ -3,6 +3,7 @@ import {
   Award,
   BookOpen,
   Compass,
+  Keyboard,
   MapPin,
   Palette,
   Plane,
@@ -17,6 +18,7 @@ interface HomeScreenProps {
   onSelectSpawn: (preset: SpawnPreset) => void;
   onFlyNow: () => void;
   onOpenSettings: () => void;
+  onOpenControls: () => void;
 }
 
 interface RoadmapItem {
@@ -75,6 +77,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onSelectSpawn,
   onFlyNow,
   onOpenSettings,
+  onOpenControls,
 }) => {
   const [selectedInfo, setSelectedInfo] = useState<RoadmapItem | null>(null);
 
@@ -95,14 +98,25 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          className="flex min-h-[44px] items-center gap-2 border border-slate-700/80 bg-[#090e1a]/88 px-3.5 text-xs font-medium text-slate-200 transition-colors hover:border-slate-500 hover:bg-slate-800/95 sm:px-4 sm:text-sm whitespace-nowrap shrink-0"
-        >
-          <Settings className="h-4 w-4 text-amber-400" />
-          <span>Settings</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenControls}
+            className="hidden sm:flex min-h-[44px] items-center gap-2 border border-slate-700/80 bg-[#090e1a]/88 px-3.5 text-xs font-medium text-slate-200 transition-colors hover:border-slate-500 hover:bg-slate-800/95 sm:px-4 sm:text-sm whitespace-nowrap shrink-0"
+          >
+            <Keyboard className="h-4 w-4 text-sky-400" />
+            <span>PC Controls</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="flex min-h-[44px] items-center gap-2 border border-slate-700/80 bg-[#090e1a]/88 px-3.5 text-xs font-medium text-slate-200 transition-colors hover:border-slate-500 hover:bg-slate-800/95 sm:px-4 sm:text-sm whitespace-nowrap shrink-0"
+          >
+            <Settings className="h-4 w-4 text-amber-400" />
+            <span>Settings</span>
+          </button>
+        </div>
       </header>
 
       {/* Bottom Dock: Compact landscape-friendly bar */}

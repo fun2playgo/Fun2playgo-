@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RotateCw } from 'lucide-react';
+import { ControlsModal } from './components/ControlsModal';
 import { FlightHUD } from './components/FlightHUD';
 import { HomeScreen } from './components/HomeScreen';
 import { SettingsModal } from './components/SettingsModal';
@@ -107,6 +108,8 @@ export default function App() {
   const [cameraMode, setCameraMode] = useState<CameraMode>('chase');
   const [paused, setPaused] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [controlsOpen, setControlsOpen] = useState(false);
+  const [flightRunId, setFlightRunId] = useState(0);
   const [contextLost, setContextLost] = useState(false);
   const [telemetry, setTelemetry] = useState<FlightTelemetry>(INITIAL_TELEMETRY);
   const [isPortraitMobile, setIsPortraitMobile] = useState(false);
@@ -172,6 +175,7 @@ export default function App() {
       settings.spawnPreset === 'approach28' ? 'cockpit' : 'chase';
     setCameraMode(initialCam);
     setPaused(false);
+    setFlightRunId((id) => id + 1);
     setScreen('flight');
     engineRef.current?.startFlight(settings.spawnPreset);
   }, [settings.spawnPreset]);
@@ -200,7 +204,9 @@ export default function App() {
   }, []);
 
   const handleResetFlight = useCallback(() => {
+    engineRef.current?.initAudioOnGesture();
     setPaused(false);
+    setFlightRunId((id) => id + 1);
     const initialCam: CameraMode =
       settings.spawnPreset === 'approach28' ? 'cockpit' : 'chase';
     setCameraMode(initialCam);
@@ -211,6 +217,42 @@ export default function App() {
     engineRef.current?.initAudioOnGesture();
     handleSettingsChange({ ...settings, soundEnabled: !settings.soundEnabled });
   }, [handleSettingsChange, settings]);
+
+  const handleUserGesture = useCallback(() => {
+    engineRef.current?.initAudioOnGesture();
+  }, []);
+
+  // Global PC keyboard helpers for modals & Home Screen quick launch
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Escape') {
+        if (controlsOpen) {
+          e.preventDefault();
+          setControlsOpen(false);
+          return;
+        }
+        if (settingsOpen) {
+          e.preventDefault();
+          setSettingsOpen(false);
+          return;
+        }
+      }
+      if (screen === 'home' && !settingsOpen && !controlsOpen) {
+        if (e.code === 'KeyK' || (e.code === 'Slash' && e.shiftKey)) {
+          e.preventDefault();
+          setControlsOpen(true);
+        } else if (e.code === 'Enter') {
+          const tag = (e.target as HTMLElement | null)?.tagName;
+          if (tag !== 'BUTTON') {
+            e.preventDefault();
+            handleFlyNow();
+          }
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [controlsOpen, handleFlyNow, screen, settingsOpen]);
 
   return (
     <main className="relative h-[100dvh] w-[100vw] overflow-hidden bg-[#090d14]">
@@ -239,14 +281,17 @@ export default function App() {
           onSelectSpawn={handleSelectSpawn}
           onFlyNow={handleFlyNow}
           onOpenSettings={() => setSettingsOpen(true)}
+          onOpenControls={() => setControlsOpen(true)}
         />
       )}
 
       {screen === 'flight' && (
         <FlightHUD
+          flightRunId={flightRunId}
           telemetry={telemetry}
           cameraMode={cameraMode}
           paused={paused}
+          modalOpen={settingsOpen || controlsOpen}
           settings={settings}
           onControlsChange={handleControlsChange}
           onCameraChange={handleCameraChange}
@@ -254,6 +299,8 @@ export default function App() {
           onResetFlight={handleResetFlight}
           onToggleSound={handleToggleSound}
           onOpenSettings={() => setSettingsOpen(true)}
+          onOpenControls={() => setControlsOpen((v) => !v)}
+          onUserGesture={handleUserGesture}
           onExitHome={handleExitHome}
         />
       )}
@@ -263,6 +310,11 @@ export default function App() {
         settings={settings}
         onChange={handleSettingsChange}
         onClose={() => setSettingsOpen(false)}
+      />
+
+      <ControlsModal
+        open={controlsOpen}
+        onClose={() => setControlsOpen(false)}
       />
 
       {/* Mobile Portrait Orientation Guard Overlay */}
